@@ -1,0 +1,10 @@
+{
+  "name": "health-log",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/engine.test.mjs",
+    "serve": "node tools/serve.mjs",
+    "icon": "node tools/make-icon.mjs"
+  }
+}
