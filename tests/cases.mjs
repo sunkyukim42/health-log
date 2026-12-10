@@ -198,14 +198,15 @@ export const cases = [
     },
   },
   {
-    id: '14', name: '단위 lb → kg 변경 → 시작 무게 찾기 + 환산 참고',
+    id: '14', name: '단위 lb → kg 변경 → 지난 기록을 환산해 이어서 추천',
     run(E, t) {
       const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith');
       const sessions = [S('2026-12-28', 'overload', [En(ex.id, 'lb', reps3(150, 10, 9, 9))])];
       const r = E.recommend(ex, { phase: 'overload', sessions, painLogs: [], date: '2027-01-04' });
-      t.eq(r.mode, 'startFinder', 'mode');
-      t.ok(r.flags.includes('unitChanged'), 'flag');
-      t.includes(r.hint, '67.5kg', 'hint');
+      t.eq(r.mode, 'normal', 'mode');
+      t.eq(r.weight, 67.5, '150lb → 67.5kg');
+      t.ok(r.flags.includes('unitConverted'), 'flag');
+      t.includes(r.hint, '150lb', 'hint');
     },
   },
   {

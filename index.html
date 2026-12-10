@@ -245,8 +245,10 @@ function recFlags(rec) {
 }
 
 function lastRecords(v, n = 3) {
-  return E.getHistory(v.id, v.unit, S.sessions).slice(0, n).map((h) =>
-    `<div>${h.entry.substitutedFor ? '' : ''}${h.session.date.slice(5)} ${h.session.phase === 'deload' ? '(디로드) ' : ''}${E.doneSets(h.entry).map(E.setString).join(' / ')}${h.entry.level ? ` · 단계${h.entry.level}` : ''}</div>`).join('') || '<div>지난 기록 없음</div>';
+  return E.getHistory(v.id, v.unit, S.sessions, v.increment).slice(0, n).map((h) => {
+    const conv = h.entry.convertedFrom ? ` <span class="muted">(${h.entry.convertedFrom} 기록 환산 · 원래 ${E.doneSets(h.entry.original).map(E.setString).join(' / ')})</span>` : '';
+    return `<div>${h.session.date.slice(5)} ${h.session.phase === 'deload' ? '(디로드) ' : ''}${E.doneSets(h.entry).map(E.setString).join(' / ')}${h.entry.level ? ` · 단계${h.entry.level}` : ''}${conv}</div>`;
+  }).join('') || '<div>지난 기록 없음</div>';
 }
 
 function warmupHint(v, rec) {
@@ -515,6 +517,7 @@ function renderExInfo(en, v, ei) {
     ${subs || en.substitutedFor ? `<button class="sm" data-a="subOpen" data-e="${ei}">대체</button>` : ''}
     <button class="sm" data-a="addSet" data-e="${ei}">세트 +</button>
     <button class="sm" data-a="delSet" data-e="${ei}">세트 −</button>
+    ${v.category !== 'bodyweight' ? `<button class="sm" data-a="unitSwap" data-e="${ei}">${en.unit}→${E.otherUnit(en.unit)}</button>` : ''}
     ${en.exerciseId === 'fri-rdl' ? `<button class="sm ${en.tags?.includes('rdlStiff') ? 'on' : ''}" data-a="tag" data-e="${ei}" data-tag="rdlStiff">뻣뻣·어색</button>` : ''}
   </div>`;
   if (v.category === 'bodyweight') {
@@ -1078,6 +1081,22 @@ const actions = {
     en.sets.push({ weight: last.weight, reps: last.reps, partials: 0, rir: null, done: false, touched: false });
     commit();
   },
+  unitSwap(el) {
+    const en = activeSession().entries[+el.dataset.e];
+    const to = E.otherUnit(en.unit);
+    const target = E.findExercise(S.routine, en.exerciseId)
+      || S.routine.exercises.flatMap((x) => x.alternatives || []).find((a) => a.id === en.exerciseId);
+    if (!target) return;
+    if (!confirm(`${view(en)?.name || ''} 단위를 ${to}로 바꿀까요?\n루틴에도 저장되고, 지난 기록은 자동으로 환산돼요.`)) return;
+    target.unit = to;
+    target.increment = E.convertIncrement(target.increment, to);
+    const c = E.convertEntry(en, to, target.increment);
+    en.unit = to;
+    en.sets = c.sets;
+    en.rec = c.rec;
+    toast(`${to}로 변경 · 증량 단위 ${target.increment}${to}`);
+    commit();
+  },
   delSet(el) {
     const en = activeSession().entries[+el.dataset.e];
     const idx = en.sets.map((s) => s.done).lastIndexOf(false);
@@ -1339,10 +1358,13 @@ const actions = {
     e.name = g('#eName').value.trim() || '이름 없음';
     e.day = g('#eDay').value;
     e.sets = Math.max(1, parseInt(g('#eSets').value) || 1);
+    const prevUnit = e.unit;
+    const prevInc = e.increment;
     e.unit = g('#eUnit').value;
     e.repRange = [parseInt(g('#eLo').value) || 1, parseInt(g('#eHi').value) || 1];
     if (e.repRange[1] < e.repRange[0]) e.repRange.reverse();
     e.increment = num(g('#eInc').value) || 1;
+    if (e.unit !== prevUnit && e.increment === prevInc) e.increment = E.convertIncrement(prevInc, e.unit);
     e.category = g('#eCat').value;
     e.muscle = g('#eMuscle').value;
     e.supersetGroup = g('#eSS').value.trim() || undefined;

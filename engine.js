@@ -346,18 +346,31 @@ export function isCountable(session) {
 }
 
 // Newest first. Only completed, non-pre sessions with at least one done set.
-export function getHistory(exId, unit, sessions) {
+// Entries logged in the other unit are converted to `unit`, rounded to `inc`.
+export function getHistory(exId, unit, sessions, inc) {
   const out = [];
   for (const s of sortedSessions(sessions)) {
     if (!isCountable(s)) continue;
     for (const e of s.entries || []) {
       if (e.exerciseId !== exId) continue;
-      if (unit && e.unit !== unit) continue;
       if (!doneSets(e).length) continue;
-      out.push({ session: s, entry: e });
+      out.push({ session: s, entry: unit && e.unit !== unit ? convertEntry(e, unit, inc) : e });
     }
   }
   return out;
+}
+
+export const otherUnit = (u) => (u === 'kg' ? 'lb' : 'kg');
+export const convertIncrement = (inc, to) => (to === 'kg' ? inc / 2 : inc * 2);
+
+export function convertEntry(e, to, inc) {
+  const step = inc || (to === 'kg' ? 0.5 : 1);
+  const conv = (w) => (w == null ? w : roundTo(convertUnit(w, e.unit, to), step));
+  return {
+    ...e, unit: to, convertedFrom: e.unit, original: e,
+    sets: e.sets.map((s) => ({ ...s, weight: conv(s.weight) })),
+    rec: e.rec ? { ...e.rec, weight: conv(e.rec.weight) } : e.rec,
+  };
 }
 
 export function summarize(h, ex) {
@@ -440,12 +453,18 @@ export function recommend(ex, ctx) {
   };
   const out = (patch) => ({ ...rec, ...patch, flags: [...rec.flags, ...(patch.flags || [])] });
 
-  const hist = getHistory(ex.id, u, sessions);
+  const hist = getHistory(ex.id, u, sessions, inc);
   const work = hist.filter((h) => h.session.phase !== 'deload');
   const pain = painStatus(ex, painLogs, date);
   const last = work[0] ? summarize(work[0], ex) : null;
 
   if (ex.category === 'bodyweight') rec.mode = 'bodyweight';
+  const from = work[0]?.entry.convertedFrom;
+  if (from && ex.category !== 'bodyweight') {
+    const o = doneSets(work[0].entry.original)[0]?.weight;
+    rec.flags.push('unitConverted');
+    rec.hint = `지난 기록 ${fmtW(o)}${from} → ${fmtW(last.weight)}${u}로 환산해 계산`;
+  }
 
   if (pain.redFlag) {
     return out({
@@ -461,17 +480,8 @@ export function recommend(ex, ctx) {
     if (ex.category === 'bodyweight') {
       return out({ mode: 'bodyweight', reason: `시작: ${ex.bodyweightLevels?.[0] || '기본'}으로 ${lo}~${hi}회, RIR 2 정도` });
     }
-    const other = getHistory(ex.id, null, sessions).find((h) => h.entry.unit !== u);
-    let hint = '';
-    if (other) {
-      const s = summarize(other, ex);
-      if (s.weight != null) {
-        const conv = roundTo(convertUnit(s.weight, other.entry.unit, u), inc);
-        hint = `이전 ${other.entry.unit} 기록 ${fmtW(s.weight)}${other.entry.unit} ≈ ${fmtW(conv)}${u} (참고)`;
-      }
-    }
     return out({
-      mode: 'startFinder', hint, flags: other ? ['unitChanged'] : [],
+      mode: 'startFinder',
       reason: `시작 무게 찾기: ${lo}~${hi}회에 RIR 2가 되는 무게`,
     });
   }
