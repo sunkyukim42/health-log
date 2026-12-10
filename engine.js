@@ -225,6 +225,7 @@ export const FILE_WEEKLY_TARGETS = {
   sideDelt: 13, rearDelt: 5, frontDelt: 2, back: 14, chest: 11, triceps: 9, biceps: 9, quads: 11, hamstrings: 9, calves: 8, abs: 8, forearms: 5,
 };
 
+export const CARDIO_KIND = { walkIncline: '인클라인 걷기', bike: '사이클', other: '기타' };
 export const PAIN_AREAS = { shoulder: '어깨', elbow: '팔꿈치', wrist: '손목', knee: '무릎', lowBack: '허리', hip: '고관절', other: '기타' };
 const MUSCLE_AREAS = {
   sideDelt: ['shoulder'], rearDelt: ['shoulder'], frontDelt: ['shoulder'], chest: ['shoulder'],
@@ -802,6 +803,19 @@ export function weightRate(weights, today) {
   return { insufficient: false, span, now, then, rate: ((now - then) / span) * 30 };
 }
 
+export function zone2Range(profile, date) {
+  const age = parseLocalDate(date).getFullYear() - (profile?.birthYear || 2003);
+  const max = 220 - age;
+  return { lo: Math.round(max * 0.6), hi: Math.round(max * 0.7), max };
+}
+
+export function zone2Status(avgHr, range) {
+  if (!avgHr) return null;
+  if (avgHr < range.lo) return 'low';
+  if (avgHr > range.hi) return 'high';
+  return 'ok';
+}
+
 export function waistTrend(tape) {
   const t = [...tape].sort((a, b) => (a.date < b.date ? -1 : 1)).map((x) => x.waist);
   const n = t.length;
@@ -972,7 +986,17 @@ export function exportMarkdown(state, range, today = localDate()) {
   const diet = dietSuggestion(body, today);
   L.push(`- 식단 엔진: ${diet.message}`);
   const cardio = (state.cardio || []).filter((c) => dayDiff(weekStartOf(today), c.date) >= 0 && dayDiff(weekStartOf(today), c.date) < 7);
-  L.push(`- 이번 주 유산소: ${cardio.length}회 (${cardio.reduce((t, c) => t + c.minutes, 0)}분)`);
+  const z2 = zone2Range(settings.profile, today);
+  L.push(`- 이번 주 유산소: ${cardio.length}회 (${cardio.reduce((t, c) => t + c.minutes, 0)}분) · Zone 2 기준 ${z2.lo}~${z2.hi}bpm`);
+  for (const c of [...cardio].sort((a, b) => (a.date < b.date ? -1 : 1))) {
+    const st = zone2Status(c.avgHr, z2);
+    const parts = [`${c.minutes}분`, CARDIO_KIND[c.kind] || c.kind];
+    if (c.avgHr) parts.push(`평균 ${c.avgHr}bpm${st === 'low' ? ' (낮음)' : st === 'high' ? ' (높음)' : ''}`);
+    if (c.distanceKm) parts.push(`${c.distanceKm}km`);
+    if (c.kcal) parts.push(`${c.kcal}kcal`);
+    if (c.steps) parts.push(`${c.steps}보`);
+    L.push(`  - ${c.date}: ${parts.join(' · ')}`);
+  }
 
   L.push('');
   L.push('## 검토 요청');

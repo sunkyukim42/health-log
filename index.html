@@ -798,7 +798,9 @@ function renderHistory() {
   if (!list.length) html += '<div class="muted">아직 기록이 없어요</div>';
   html += `</div>`;
   const cardio = [...S.cardio].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 10);
-  html += `<div class="card"><h2>유산소</h2>${cardio.map((c) => `<div class="list-item small">${c.date} · ${c.minutes}분 · ${{ walkIncline: '인클라인 걷기', bike: '사이클', other: '기타' }[c.kind]}${c.steps ? ` · ${c.steps}보` : ''} <button class="sm ghost" data-a="delCardio" data-id="${c.id}">✕</button></div>`).join('') || '<div class="muted">없음</div>'}</div>`;
+  const z2 = E.zone2Range(S.settings.profile, today());
+  const hrBadge = (hr) => { const st = E.zone2Status(hr, z2); return ` · <span class="badge ${st === 'ok' ? 'good' : ''}">${hr}bpm${st === 'low' ? ' 낮음' : st === 'high' ? ' 높음' : ''}</span>`; };
+  html += `<div class="card"><h2>유산소</h2>${cardio.map((c) => `<div class="list-item small">${c.date} · ${c.minutes}분 · ${E.CARDIO_KIND[c.kind] || c.kind}${c.avgHr ? hrBadge(c.avgHr) : ''}${c.distanceKm ? ` · ${c.distanceKm}km` : ''}${c.kcal ? ` · ${c.kcal}kcal` : ''}${c.steps ? ` · ${c.steps}보` : ''} <button class="sm ghost" data-a="delCardio" data-id="${c.id}">✕</button></div>`).join('') || '<div class="muted">없음</div>'}</div>`;
   return html;
 }
 
@@ -923,10 +925,12 @@ function renderModal() {
         <div class="row" style="margin-top:12px"><button class="primary grow" data-a="finishSave">저장하고 종료</button><button data-a="closeModal">계속 운동</button></div>`;
     }
   } else if (m.type === 'cardio') {
+    const z2 = E.zone2Range(S.settings.profile, today());
     h = `<h2>유산소 기록</h2>
       <div class="grid2 field"><div><label>날짜</label><input type="date" id="cDate" value="${today()}"></div><div><label>시간(분)</label><input type="number" id="cMin" inputmode="numeric" value="30"></div>
-      <div><label>종류</label><select id="cKind"><option value="walkIncline">인클라인 걷기</option><option value="bike">사이클</option><option value="other">기타</option></select></div><div><label>걸음 수 (선택)</label><input type="number" id="cSteps" inputmode="numeric"></div></div>
-      <div class="muted">Zone 2: 대화가 가능한 강도. 하체 전날·당일 고강도 유산소는 피함</div>
+      <div><label>종류</label><select id="cKind">${Object.entries(E.CARDIO_KIND).map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></div><div><label>평균 심박 (bpm)</label><input type="number" id="cHr" inputmode="numeric" placeholder="${z2.lo}~${z2.hi}"></div>
+      <div><label>거리 (km, 선택)</label><input type="number" id="cDist" inputmode="decimal" step="0.01"></div><div><label>칼로리 (kcal, 선택)</label><input type="number" id="cKcal" inputmode="numeric"></div></div>
+      <div class="muted">Zone 2 목표 평균 심박 ${z2.lo}~${z2.hi}bpm (최대 ${z2.max}의 60~70%). 대화가 가능한 강도. 하체 전날·당일 고강도 유산소는 피함</div>
       <div class="row" style="margin-top:12px"><button class="primary grow" data-a="cardioSave">저장</button><button data-a="closeModal">취소</button></div>`;
   } else if (m.type === 'resume') {
     const s = activeSession();
@@ -1196,9 +1200,12 @@ const actions = {
   cardioSave() {
     const minutes = num($('#cMin').value);
     if (!minutes) return toast('시간을 입력하세요');
-    S.cardio.push({ id: uid(), date: $('#cDate').value || today(), minutes, kind: $('#cKind').value, steps: num($('#cSteps').value) || undefined });
+    const date = $('#cDate').value || today();
+    const avgHr = num($('#cHr').value) || undefined;
+    S.cardio.push({ id: uid(), date, minutes, kind: $('#cKind').value, avgHr, distanceKm: num($('#cDist').value) || undefined, kcal: num($('#cKcal').value) || undefined });
     ui.modal = null;
-    toast('유산소 저장');
+    const st = E.zone2Status(avgHr, E.zone2Range(S.settings.profile, date));
+    toast(st === 'high' ? '유산소 저장 · 심박이 Zone 2보다 높음, 다음엔 속도·경사를 낮추세요' : st === 'low' ? '유산소 저장 · 심박이 Zone 2보다 낮음, 조금 올려도 됨' : '유산소 저장');
     commit();
   },
   delCardio(el) { S.cardio = S.cardio.filter((c) => c.id !== el.dataset.id); commit(); },
