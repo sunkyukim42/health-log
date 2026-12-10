@@ -658,6 +658,82 @@ export function entryVolume(entry) {
   return doneSets(entry).reduce((t, s) => t + (s.weight == null ? 0 : s.weight + (entry.base || 0)) * s.reps, 0);
 }
 
+/* ---------------- load guide · plates ---------------- */
+
+const TWO_SIDED_PLATES = /스미스|핵스쿼트|펜듈럼|레그프레스/;
+
+// How the weight of this exercise is logged: 'single' (one side / one dumbbell), 'plates' (both sides summed), or null.
+export function loadType(v) {
+  if (!v || v.category === 'bodyweight') return null;
+  if (/불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name) || v.perSide) return 'single';
+  if (/덤벨/.test(v.name)) return 'single';
+  if (TWO_SIDED_PLATES.test(v.name) || /T바/.test(v.name)) return 'plates';
+  return null;
+}
+
+export function loadGuide(v) {
+  const t = loadType(v);
+  if (t === 'single') {
+    if (/불가리안/.test(v.name)) return '덤벨 1개 무게 · 횟수는 한쪽 다리 (약한 쪽)';
+    if (/원암|한 팔|사이드 라잉|커프/.test(v.name)) return '한쪽 무게 · 횟수는 약한 쪽';
+    return '덤벨 1개 무게';
+  }
+  if (t === 'plates') return `원판 양쪽 합계${v.baseWeight ? ` · 기본 ${fmtW(v.baseWeight)}${v.unit} 별도` : ' · 기본 무게는 기록·세팅에서'}`;
+  return '';
+}
+
+export const isPerSideReps = (v) => !!v && (v.perSide || /불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name));
+
+const PLATES = { kg: [25, 20, 15, 10, 5, 2.5, 1.25], lb: [45, 35, 25, 10, 5, 2.5] };
+
+// Plates per side for a two-sided plate-loaded machine, given the logged plate total.
+export function plateBreakdown(v, total) {
+  if (!v || total == null || total <= 0 || !TWO_SIDED_PLATES.test(v.name)) return null;
+  let left = total / 2;
+  const out = [];
+  for (const p of PLATES[v.unit] || PLATES.lb) {
+    while (left >= p - 1e-9) { out.push(p); left = Math.round((left - p) * 1000) / 1000; }
+  }
+  return { perSide: total / 2, plates: out, rest: left };
+}
+
+/* ---------------- session summary ---------------- */
+
+export function sessionSummary(session, sessions, routine) {
+  const before = (s) => s.date < session.date || (s.date === session.date && (s.startedAt || 0) < (session.startedAt || 0));
+  const prev = sortedSessions(sessions).filter((s) => s.id !== session.id && s.status === 'done' && before(s));
+  const out = [];
+  for (const e of session.entries || []) {
+    const sets = doneSets(e);
+    if (!sets.length) continue;
+    const v = resolveExercise(routine, e.exerciseId);
+    const item = { name: v?.name || e.exerciseId, now: sets.map(setString).join(' / '), unit: e.unit };
+    const past = [];
+    for (const s of prev) {
+      for (const pe of s.entries || []) {
+        if (pe.exerciseId !== e.exerciseId || !doneSets(pe).length) continue;
+        past.push({ session: s, entry: pe.unit === e.unit ? pe : convertEntry(pe, e.unit) });
+      }
+    }
+    if (session.phase === 'deload') { out.push({ ...item, status: 'deload' }); continue; }
+    const last = past.find((p) => p.session.phase !== 'deload');
+    if (!last) { out.push({ ...item, status: 'first' }); continue; }
+    item.before = doneSets(last.entry).map(setString).join(' / ');
+    const cur = summarize({ session, entry: e }, v || {});
+    const old = summarize(last, v || {});
+    const bw = v?.category === 'bodyweight';
+    const curBest = bw ? null : entryBestE1rm(e);
+    const pastBest = bw ? 0 : Math.max(0, ...past.map((p) => entryBestE1rm(p.entry) || 0));
+    let status;
+    if (curBest && curBest > pastBest + 1e-6) status = 'pr';
+    else if (bw ? cur.level > old.level || (cur.level === old.level && cur.total > old.total) : progressed(old, cur)) status = 'up';
+    else if (bw ? cur.level < old.level || (cur.level === old.level && cur.total < old.total) : declined(old, cur)) status = 'down';
+    else status = 'same';
+    out.push({ ...item, status });
+  }
+  return out;
+}
+
 /* ---------------- stall diagnosis ---------------- */
 
 // Oldest first, overload weeks only (adapt, deload, pre excluded).

@@ -419,6 +419,42 @@ export const cases = [
       t.eq(old.weight, 72.5, '10 days ago → increase');
     },
   },
+  {
+    id: '29', name: '원판 계산기 · 기록 안내 (한쪽 / 덤벨 1개 / 원판 합계)',
+    run(E, t) {
+      const smith = E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith');
+      const b = E.plateBreakdown(smith, 55);
+      t.eq([b.perSide, b.plates, b.rest], [27.5, [25, 2.5], 0], 'smith 55kg → 25+2.5 per side');
+      const hack = E.resolveExercise(E.DEFAULT_ROUTINE, 'tue-pendulum');
+      t.eq(E.plateBreakdown(hack, 180).plates, [45, 45], 'hack 180lb → 45+45');
+      t.eq(E.plateBreakdown(E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-neutral-lat'), 100), null, 'stack machine → none');
+      t.includes(E.loadGuide(smith), '원판 양쪽 합계', 'smith guide');
+      t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'alt-incline-db-press')), '덤벨 1개', 'db guide');
+      t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), '한쪽', 'one-arm guide');
+      t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-bulgarian')), '한쪽 다리', 'bulgarian guide');
+      t.ok(E.isPerSideReps(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), 'one-arm /측');
+    },
+  },
+  {
+    id: '30', name: '세션 요약: PR · 진전 · 하락 · 첫 기록',
+    run(E, t) {
+      const r = E.DEFAULT_ROUTINE;
+      const p = S('2027-01-04', 'overload', [
+        En('mon-incline-smith', 'kg', reps3(70, 10, 9, 9)),
+        En('mon-neutral-lat', 'lb', reps3(140, 9, 9, 8)),
+        En('mon-seated-row', 'lb', reps3(100, 12, 11, 11)),
+      ]);
+      const c = S('2027-01-11', 'overload', [
+        En('mon-incline-smith', 'kg', reps3(72.5, 10, 9, 8)),
+        En('mon-neutral-lat', 'lb', reps3(140, 9, 8, 8)),
+        En('mon-seated-row', 'lb', reps3(100, 12, 11, 11)),
+        En('mon-low-high-fly', 'lb', reps3(30, 12, 12, 11)),
+      ]);
+      const out = E.sessionSummary(c, [p, c], r);
+      t.eq(out.map((x) => x.status), ['pr', 'down', 'same', 'first'], 'statuses');
+      t.includes(out[0].before, '70', 'previous sets shown');
+    },
+  },
 ];
 
 export function runAll(E) {

@@ -48,6 +48,7 @@ label.chk { display: flex; gap: 8px; align-items: center; min-height: 40px; }
 .badge.pre { background: #3b2f12; color: var(--warn); border-color: #6b5420; }
 .badge.deload { background: #12303b; color: var(--accent); }
 .badge.good { color: var(--good); }
+.badge.bad { color: var(--bad); }
 .banner { border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
 .banner.bad { background: #3a161b; border: 1px solid var(--bad); }
 .banner.warn { background: #33270f; border: 1px solid var(--warn); }
@@ -539,8 +540,17 @@ function exHeader(en, v, ei, tag) {
   const sub = en.substitutedFor ? `<div class="ex-sub">대체 · 원래 ${esc(E.resolveExercise(S.routine, en.substitutedFor)?.name || '')}${en.promoted ? ' (블록 기준)' : ''}</div>` : '';
   return `<div class="ex-head" data-a="toggleEx" data-e="${ei}">
     <div>${tag ? `<span class="pair-tag">${tag}</span> ` : ''}<span class="ex-name">${ei + 1}. ${esc(v?.name || en.exerciseId)}</span>${sub}
-      <div class="ex-sub">${v ? `${v.repRange[0]}–${v.repRange[1]}회${v.perSide ? '/측' : ''} · ${v.unit}${v.category === 'compound' ? ' · 복합' : ''}` : ''}</div></div>
+      <div class="ex-sub">${v ? `${v.repRange[0]}–${v.repRange[1]}회${E.isPerSideReps(v) ? '/측' : ''} · ${v.unit}${v.category === 'compound' ? ' · 복합' : ''}` : ''}</div>
+      ${E.loadGuide(v) ? `<div class="ex-sub">기록: ${esc(E.loadGuide(v))}</div>` : ''}</div>
     <div class="muted">${done}/${en.sets.length}</div></div>`;
+}
+
+function plateLine(v, weight) {
+  const b = E.plateBreakdown(v, weight);
+  if (!b) return '';
+  const list = b.plates.length ? b.plates.map(fmt).join(' + ') : '없음';
+  const rest = b.rest > 0 ? ` <span class="warn-line" style="display:inline">(${fmt(b.rest)}${v.unit} 남음, 가까운 무게로)</span>` : '';
+  return `<div class="muted small" style="margin-top:4px">한쪽 원판 ${fmt(b.perSide)}${v.unit}: ${list}${rest}</div>`;
 }
 
 function setRow(session, o, cur) {
@@ -564,6 +574,7 @@ function setRow(session, o, cur) {
       <span></span>
       <button class="check" data-a="done" ${k}>${s.done ? '✓' : '완료'}</button>
     </div>
+    ${cur && !s.done ? plateLine(v, s.weight) : ''}
     ${showPartials ? `<div class="partials"><span></span><span class="muted">부분반복</span><div class="step"><button data-a="p" data-d="-1" ${k}>−</button><input data-c="p" ${k} type="number" inputmode="numeric" value="${s.partials || 0}"><button data-a="p" data-d="1" ${k}>+</button></div></div>` : ''}
   </div>`;
 }
@@ -934,6 +945,15 @@ function renderModal() {
         <div class="field"><label>메모</label><textarea data-c="mNote">${esc(m.note)}</textarea></div>
         <div class="row" style="margin-top:12px"><button class="primary grow" data-a="finishSave">저장하고 종료</button><button data-a="closeModal">계속 운동</button></div>`;
     }
+  } else if (m.type === 'summary') {
+    const L = { pr: ['🏆 PR', 'good'], up: ['▲ 진전', 'good'], same: ['= 유지', ''], down: ['▼ 하락', 'bad'], first: ['첫 기록', ''], deload: ['디로드', ''] };
+    const count = (k) => m.items.filter((x) => x.status === k).length;
+    h = `<h2>세션 요약</h2>
+      <div class="row" style="margin-bottom:8px">${count('pr') ? `<span class="badge good">PR ${count('pr')}</span>` : ''}<span class="badge good">진전 ${count('up') + count('pr')}</span><span class="badge">유지 ${count('same')}</span>${count('down') ? `<span class="badge bad">하락 ${count('down')}</span>` : ''}</div>
+      ${m.items.map((x) => `<div class="list-item small"><div class="row between"><b>${esc(x.name)}</b><span class="badge ${L[x.status][1]}">${L[x.status][0]}</span></div>
+        <div>${esc(x.now)} <span class="muted">${x.unit}</span></div>${x.before ? `<div class="muted">지난번 ${esc(x.before)}</div>` : ''}</div>`).join('')}
+      ${count('down') >= 2 ? '<div class="warn-line" style="margin-top:8px">여러 종목이 함께 떨어졌어요. 수면·식사·피로를 먼저 확인하세요</div>' : ''}
+      <button class="primary" style="width:100%;margin-top:12px" data-a="closeModal">확인</button>`;
   } else if (m.type === 'cardio') {
     const z2 = E.zone2Range(S.settings.profile, today());
     h = `<h2>유산소 기록</h2>
@@ -1184,7 +1204,9 @@ const actions = {
       }
     }
     saveNow();
-    toast('세션 저장 완료');
+    const items = E.sessionSummary(s, S.sessions, S.routine);
+    ui.modal = items.length ? { type: 'summary', items } : null;
+    if (!items.length) toast('세션 저장 완료');
     render();
   },
   abandon() {
