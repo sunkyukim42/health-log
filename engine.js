@@ -292,6 +292,12 @@ export function findExercise(routine, id) {
   return routine.exercises.find((e) => e.id === id) || null;
 }
 
+// The stored routine object for a base exercise or an alternative (for editing).
+export function findRoutineItem(routine, id) {
+  return findExercise(routine, id)
+    || routine.exercises.flatMap((p) => p.alternatives || []).find((a) => a.id === id) || null;
+}
+
 // Returns an exercise-shaped view for a base exercise id or an alternative id.
 export function resolveExercise(routine, id) {
   const base = findExercise(routine, id);
@@ -301,7 +307,7 @@ export function resolveExercise(routine, id) {
     if (a) {
       return {
         ...parent,
-        id: a.id, name: a.name, unit: a.unit, increment: a.increment, cable: !!a.cable,
+        id: a.id, name: a.name, unit: a.unit, increment: a.increment, cable: !!a.cable, baseWeight: a.baseWeight || 0,
         strictProgression: a.strict ?? parent.strictProgression,
         partialsAllowed: false, benchmark: false, alternatives: [], setupNote: a.setupNote || '',
         originalId: parent.id,
@@ -368,6 +374,7 @@ export function convertEntry(e, to, inc) {
   const conv = (w) => (w == null ? w : roundTo(convertUnit(w, e.unit, to), step));
   return {
     ...e, unit: to, convertedFrom: e.unit, original: e,
+    base: e.base ? Math.round(convertUnit(e.base, e.unit, to) * 10) / 10 : e.base,
     sets: e.sets.map((s) => ({ ...s, weight: conv(s.weight) })),
     rec: e.rec ? { ...e.rec, weight: conv(e.rec.weight) } : e.rec,
   };
@@ -490,9 +497,10 @@ export function recommend(ex, ctx) {
     if (ex.category === 'bodyweight') {
       return out({ level: last.level, reason: '디로드: 세트 절반, RIR 3~4' });
     }
+    const base = ex.baseWeight || 0;
     return out({
-      mode: 'deload', weight: roundDown(last.weight * 0.875, inc),
-      reason: `디로드: 작업 중량 ${fmtW(last.weight)}${u}의 약 87%, 세트 절반, RIR 3~4`,
+      mode: 'deload', weight: Math.max(0, roundDown((last.weight + base) * 0.875 - base, inc)),
+      reason: `디로드: 작업 중량 ${fmtW(last.weight + base)}${u}${base ? ' (기본 무게 포함)' : ''}의 약 87%, 세트 절반, RIR 3~4`,
     });
   }
 
@@ -636,17 +644,18 @@ export function e1rm(weight, reps, rir = 0) {
   return weight * (1 + (reps + (rir || 0)) / 30);
 }
 
+// Logged weight is what was loaded; entry.base adds the bar/sled of plate-loaded machines.
 export function entryBestE1rm(entry) {
   let best = 0;
   for (const s of doneSets(entry)) {
-    const v = e1rm(s.weight, s.reps, s.rir);
+    const v = e1rm(s.weight == null ? null : s.weight + (entry.base || 0), s.reps, s.rir);
     if (v && v > best) best = v;
   }
   return best || null;
 }
 
 export function entryVolume(entry) {
-  return doneSets(entry).reduce((t, s) => t + (s.weight || 0) * s.reps, 0);
+  return doneSets(entry).reduce((t, s) => t + (s.weight == null ? 0 : s.weight + (entry.base || 0)) * s.reps, 0);
 }
 
 /* ---------------- stall diagnosis ---------------- */
@@ -940,6 +949,7 @@ export function exportMarkdown(state, range, today = localDate()) {
       if (e.level) notes.push(`단계 ${e.level}`);
       if (e.supersetMode === 'straight' && v?.supersetGroup) notes.push('일반 세트');
       if ((e.tags || []).includes('rdlStiff')) notes.push('RDL 뻣뻣');
+      if (e.base) notes.push(`원판 무게만 기록, 기본 무게 ${fmtW(e.base)}${e.unit} 별도`);
       L.push(`| ${v?.name || e.exerciseId} | ${e.unit} | ${sets.map(setString).join(' / ')} | ${rec} | ${notes.join(', ')} |`);
     }
     const pains = (state.painLogs || []).filter((p) => p.sessionId === s.id);

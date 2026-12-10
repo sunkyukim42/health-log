@@ -142,6 +142,16 @@ export const cases = [
     },
   },
   {
+    id: '9a', name: '기본 무게 20kg 스미스: 원판 60kg 디로드 → 총 80kg의 87% → 원판 50kg',
+    run(E, t) {
+      const ex = { ...E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith'), baseWeight: 20 };
+      const sessions = [S('2027-01-25', 'overload', [En(ex.id, 'kg', reps3(60, 9, 8, 8), { base: 20 })], { week: 7 })];
+      const r = E.recommend(ex, { phase: 'deload', sessions, painLogs: [], date: '2027-02-01' });
+      t.eq(r.weight, 50, 'plates');
+      t.eq(Math.round(E.entryBestE1rm(sessions[0].entries[0])), Math.round(80 * (1 + 11 / 30)), 'e1rm uses total');
+    },
+  },
+  {
     id: '10', name: '대체한 날은 원래 종목 비교에서 제외',
     run(E, t) {
       const R = E.DEFAULT_ROUTINE;

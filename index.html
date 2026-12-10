@@ -232,7 +232,8 @@ function recLine(rec, v) {
     return `<div class="rec"><b>${esc(lv)}</b> · 목표 ${rec.targetReps.join('/')} · ${rir}</div>`;
   }
   const min = rec.minReps && rec.targetReps.some((r) => r > rec.minReps) ? ` · 최소 ${rec.minReps}` : '';
-  return `<div class="rec">추천 <b>${fmt(rec.weight)}${v.unit}</b> · 목표 ${rec.targetReps.join('/')}${min} · ${rir}${rec.sets !== v.sets ? ` · ${rec.sets}세트` : ''}</div>`;
+  const total = v.baseWeight && rec.weight != null ? ` <span class="muted">(원판 · 총 ${fmt(rec.weight + v.baseWeight)}${v.unit})</span>` : '';
+  return `<div class="rec">추천 <b>${fmt(rec.weight)}${v.unit}</b>${total} · 목표 ${rec.targetReps.join('/')}${min} · ${rir}${rec.sets !== v.sets ? ` · ${rec.sets}세트` : ''}</div>`;
 }
 
 function recFlags(rec) {
@@ -253,8 +254,12 @@ function lastRecords(v, n = 3) {
 
 function warmupHint(v, rec) {
   if (!v.warmup || rec.weight == null) return '';
-  const r = (p) => fmt(E.roundTo(rec.weight * p, v.increment));
-  return `<div>워밍업 (세트 수 제외): ${r(0.5)}x8 → ${r(0.7)}x5 → ${r(0.85)}x2</div>`;
+  const base = v.baseWeight || 0;
+  const r = (p) => {
+    const w = E.roundTo((rec.weight + base) * p - base, v.increment);
+    return w > 0 ? fmt(w) : '빈 기구';
+  };
+  return `<div>워밍업 (세트 수 제외${base ? ', 원판 기준' : ''}): ${r(0.5)}x8 → ${r(0.7)}x5 → ${r(0.85)}x2</div>`;
 }
 
 /* ---------------- session lifecycle ---------------- */
@@ -274,6 +279,7 @@ function makeEntry(ex, ctx, mode) {
     substitutedFor: ex.originalId || undefined,
     promoted: !!ex.promoted,
     unit: ex.unit,
+    base: ex.baseWeight || 0,
     supersetMode: mode,
     rec,
     level: rec.level || 0,
@@ -507,6 +513,7 @@ function renderExInfo(en, v, ei) {
       <div><b>지난 기록</b></div>${lastRecords(v)}
       ${warmupHint(v, rec)}
       <div class="field"><label>기구 세팅 메모 (좌석·핀 위치)</label><input data-c="setup" data-id="${esc(v.id)}" value="${esc(v.setupNote || '')}" placeholder="예: 좌석 3, 벤치 2칸"></div>
+      ${v.category !== 'bodyweight' ? `<div class="field"><label>기본 무게 (${v.unit}) · 원판 끼우는 기구의 바·슬레드. 세트에는 원판만 입력</label><input data-c="base" data-id="${esc(v.id)}" type="number" inputmode="decimal" step="any" value="${v.baseWeight || ''}" placeholder="모르면 비워 두기 (0)"></div>` : ''}
     </div>`;
   } else if (v.setupNote) {
     h += `<div class="muted">⚙ ${esc(v.setupNote)}</div>`;
@@ -952,6 +959,7 @@ function renderModal() {
         <div><label>반복 하단</label><input id="eLo" type="number" value="${e.repRange[0]}"></div>
         <div><label>반복 상단</label><input id="eHi" type="number" value="${e.repRange[1]}"></div>
         <div><label>증량 단위</label><input id="eInc" type="number" step="any" value="${e.increment}"></div>
+        <div><label>기본 무게</label><input id="eBase" type="number" step="any" value="${e.baseWeight || ''}" placeholder="0"></div>
         <div><label>분류</label><select id="eCat">${['compound', 'isolation', 'bodyweight', 'timed'].map((c) => `<option value="${c}" ${e.category === c ? 'selected' : ''}>${{ compound: '복합', isolation: '고립', bodyweight: '맨몸', timed: '시간' }[c]}</option>`).join('')}</select></div>
         <div><label>부위</label><select id="eMuscle">${E.MUSCLE_ORDER.map((k) => `<option value="${k}" ${e.muscle === k ? 'selected' : ''}>${E.MUSCLE_LABEL[k]}</option>`).join('')}</select></div>
         <div><label>슈퍼세트 그룹</label><input id="eSS" value="${esc(e.supersetGroup || '')}" placeholder="예: mon-ss"></div>
@@ -1084,16 +1092,17 @@ const actions = {
   unitSwap(el) {
     const en = activeSession().entries[+el.dataset.e];
     const to = E.otherUnit(en.unit);
-    const target = E.findExercise(S.routine, en.exerciseId)
-      || S.routine.exercises.flatMap((x) => x.alternatives || []).find((a) => a.id === en.exerciseId);
+    const target = E.findRoutineItem(S.routine, en.exerciseId);
     if (!target) return;
     if (!confirm(`${view(en)?.name || ''} 단위를 ${to}로 바꿀까요?\n루틴에도 저장되고, 지난 기록은 자동으로 환산돼요.`)) return;
     target.unit = to;
     target.increment = E.convertIncrement(target.increment, to);
     const c = E.convertEntry(en, to, target.increment);
+    if (target.baseWeight) target.baseWeight = c.base;
     en.unit = to;
     en.sets = c.sets;
     en.rec = c.rec;
+    en.base = c.base;
     toast(`${to}로 변경 · 증량 단위 ${target.increment}${to}`);
     commit();
   },
@@ -1365,6 +1374,7 @@ const actions = {
     if (e.repRange[1] < e.repRange[0]) e.repRange.reverse();
     e.increment = num(g('#eInc').value) || 1;
     if (e.unit !== prevUnit && e.increment === prevInc) e.increment = E.convertIncrement(prevInc, e.unit);
+    e.baseWeight = num(g('#eBase').value) || 0;
     e.category = g('#eCat').value;
     e.muscle = g('#eMuscle').value;
     e.supersetGroup = g('#eSS').value.trim() || undefined;
@@ -1438,12 +1448,8 @@ function normalizeOrder(day) {
 }
 
 function setSetupNote(id, text) {
-  const base = E.findExercise(S.routine, id);
-  if (base) { base.setupNote = text; return; }
-  for (const p of S.routine.exercises) {
-    const a = (p.alternatives || []).find((x) => x.id === id);
-    if (a) { a.setupNote = text; return; }
-  }
+  const item = E.findRoutineItem(S.routine, id);
+  if (item) item.setupNote = text;
 }
 
 const changes = {
@@ -1456,6 +1462,14 @@ const changes = {
   r(el) { activeSession().entries[+el.dataset.e].sets[+el.dataset.s].reps = Math.max(0, parseInt(el.value) || 0); commit(); },
   p(el) { activeSession().entries[+el.dataset.e].sets[+el.dataset.s].partials = Math.max(0, parseInt(el.value) || 0); commit(); },
   setup(el) { setSetupNote(el.dataset.id, el.value); save(); },
+  base(el) {
+    const item = E.findRoutineItem(S.routine, el.dataset.id);
+    if (!item) return;
+    item.baseWeight = num(el.value) || 0;
+    const s = activeSession();
+    for (const en of s?.entries || []) if (en.exerciseId === el.dataset.id) en.base = item.baseWeight;
+    commit();
+  },
   pickDay(el) { ui.pickDay = el.value; render(); },
   examWeek(el) {
     const ws = E.weekStartOf(today());
