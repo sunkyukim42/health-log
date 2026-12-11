@@ -72,6 +72,70 @@ export function blockInfo(date, settings) {
   return { pre: false, block, week, phase, weekStart, examMode, deloadSkipped };
 }
 
+/* ---------------- rolling week plan ---------------- */
+
+// Sessions sharing muscles that should not land on consecutive days.
+export const SESSION_CONFLICTS = { mon: ['thu', 'sat'], tue: ['fri'], thu: ['mon', 'sat'], fri: ['tue'], sat: ['mon', 'thu'] };
+const SESSION_PRIORITY = { mon: 2, tue: 2, thu: 2, fri: 2, sat: 1 };
+const conflicts = (a, b) => !!a && !!b && (a === b || (SESSION_CONFLICTS[a] || []).includes(b));
+
+// Fits this week's remaining sessions into the remaining days instead of skipping missed ones.
+// Returns today's session (or null = rest), the day-by-day plan, and sessions that no longer fit.
+export function planWeek(sessions, date, settings) {
+  const ws = weekStartOf(date);
+  const inWeek = (s) => s.status === 'done' && dayDiff(ws, s.date) >= 0 && dayDiff(s.date, date) >= 0;
+  const done = new Set(sessions.filter(inWeek).map((s) => s.templateDay));
+  const doneToday = sessions.some((s) => s.status === 'done' && s.date === date);
+  const exam = (settings?.examWeeks || []).find((e) => e.weekStart === ws);
+  const wanted = TRAINING_DAYS.filter((k) => !done.has(k) && !(k === 'sat' && exam?.mode === 'skipSat'));
+  const startOffset = doneToday ? 1 : 0;
+  const days = [];
+  for (let d = addDays(date, startOffset); dayDiff(d, addDays(ws, 6)) >= 0; d = addDays(d, 1)) days.push(d);
+  const trainedOn = (d) => sortedSessions(sessions).find((s) => s.status === 'done' && s.date === d)?.templateDay || null;
+  const before = trainedOn(addDays(days[0] || date, -1));
+
+  let best = null;
+  // More sessions > higher priority > original order kept > native days kept > earlier.
+  const score = (p) => {
+    const used = p.filter(Boolean);
+    const order = used.map((k) => TRAINING_DAYS.indexOf(k));
+    let inversions = 0;
+    for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) if (order[i] > order[j]) inversions++;
+    return [used.length, used.reduce((t, k) => t + SESSION_PRIORITY[k], 0), -inversions,
+      p.filter((k, i) => k && dayKeyOf(days[i]) === k).length,
+      -p.reduce((t, k, i) => t + (k ? i : 0), 0)];
+  };
+  const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
+  const dfs = (i, prev, left, plan) => {
+    if (i === days.length) {
+      const sc = score(plan);
+      if (!best || better(sc, best.sc)) best = { plan: [...plan], sc };
+      return;
+    }
+    const isSun = dayKeyOf(days[i]) === 'sun';
+    for (const k of left) {
+      if (conflicts(k, prev) || (isSun && conflicts(k, 'mon'))) continue;
+      plan.push(k);
+      dfs(i + 1, k, left.filter((x) => x !== k), plan);
+      plan.pop();
+    }
+    plan.push(null);
+    dfs(i + 1, null, left, plan);
+    plan.pop();
+  };
+  dfs(0, before, wanted, []);
+  const plan = (best?.plan || []).map((k, i) => ({ date: days[i], day: k }));
+  const scheduled = new Set(plan.map((p) => p.day).filter(Boolean));
+  const nativeDate = (k) => addDays(ws, (DAY_KEYS.indexOf(k) + 6) % 7);
+  return {
+    today: doneToday ? null : plan[0]?.day ?? null,
+    plan,
+    dropped: wanted.filter((k) => !scheduled.has(k)),
+    shifted: plan.some((p) => p.day && dayKeyOf(p.date) !== p.day),
+    missed: wanted.filter((k) => dayDiff(nativeDate(k), date) > 0),
+  };
+}
+
 export function canSkipDeload(block, settings) {
   return block >= 3 && (settings.injuryFreeBlocks || 0) >= 2;
 }

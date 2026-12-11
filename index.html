@@ -482,7 +482,10 @@ function renderToday() {
   const active = activeSession();
   if (active) return renderSession(active);
   const dk = E.dayKeyOf(d);
-  const day = ui.pickDay || dk;
+  const wp = info.pre ? null : E.planWeek(S.sessions, d, S.settings);
+  const auto = !ui.pickDay && wp && (wp.missed.length > 0 || wp.shifted);
+  const autoRest = auto && !wp.today;
+  const day = ui.pickDay || (auto ? wp.today || (E.TRAINING_DAYS.includes(dk) ? 'wed' : dk) : dk);
   const dayInfo = S.routine.days[day];
   const isRest = !E.TRAINING_DAYS.includes(day);
   const plan = isRest ? [] : E.sessionPlan(S.routine, day, S.settings, info.block);
@@ -493,9 +496,16 @@ function renderToday() {
     <div class="row">${phaseBadge(info)}</div>
     ${reminders()}`;
   if (doneToday.length) html += `<div class="card"><b>오늘 완료:</b> ${doneToday.map((s) => `${E.DAY_LABEL[s.templateDay]} ${esc(S.routine.days[s.templateDay].title)}`).join(', ')} ✓</div>`;
-  html += `<div class="card"><div class="row between"><h2>${E.DAY_LABEL[day]} · ${esc(dayInfo.title)}</h2>
+  if (wp && (auto || wp.dropped.length) && (wp.missed.length || wp.shifted || wp.dropped.length)) {
+    const steps = wp.plan.filter((p) => p.day).map((p) => `${E.DAY_LABEL[E.dayKeyOf(p.date)]} ${esc(S.routine.days[p.day].title)}`).join(' → ');
+    html += `<div class="card"><b>이번 주 일정 조정</b> <span class="muted">(빠진 세션은 건너뛰지 않고 남은 날로 밀기)</span>
+      <div style="margin-top:4px">${steps || '남은 세션 없음'}</div>
+      ${wp.dropped.length ? `<div class="warn-line">${wp.dropped.map((k) => `${E.DAY_LABEL[k]} ${esc(S.routine.days[k].title)}`).join(', ')}: 같은 부위가 연속되지 않게 넣을 자리가 없어 이번 주 생략. 다음 주 첫 세션은 증량 없이 유지</div>` : ''}
+      <div class="muted small">같은 부위 세션은 하루 이상 띄움 · 일요일엔 다음 날 Upper A와 겹치는 세션 안 넣음</div></div>`;
+  }
+  html += `<div class="card"><div class="row between"><h2>${autoRest ? '휴식 (일정 조정)' : `${E.DAY_LABEL[day]} · ${esc(dayInfo.title)}`}</h2>
     <select data-c="pickDay" style="width:auto">${E.DAY_KEYS.slice(1).concat('sun').map((k) => `<option value="${k}" ${k === day ? 'selected' : ''}>${E.DAY_LABEL[k]} ${esc(S.routine.days[k].title)}</option>`).join('')}</select></div>
-    <div class="muted">${esc(dayInfo.focus || '')}${day !== dk ? ' · 오늘 요일과 다른 세션 (수동 선택)' : ''}</div>`;
+    <div class="muted">${esc(dayInfo.focus || '')}${day !== dk ? (auto ? ' · 밀린 일정에 맞춘 세션' : ' · 오늘 요일과 다른 세션 (수동 선택)') : ''}</div>`;
   if (isRest) {
     html += `<p>${esc(dayInfo.cardio || '휴식')} · 걷기 8,000~10,000보 · 가벼운 가동성</p>
       <button class="primary" data-a="cardioOpen">Zone 2 유산소 기록</button>`;

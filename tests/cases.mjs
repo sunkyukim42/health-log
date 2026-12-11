@@ -469,6 +469,26 @@ export const cases = [
     },
   },
   {
+    id: '29c', name: '빠진 세션은 남은 날로 밀기 (같은 부위 연속 금지, 토 Aesthetics부터 생략)',
+    run(E, t) {
+      const mk = (date, day) => ({ id: date + day, date, templateDay: day, status: 'done', entries: [] });
+      const P = (sessions, date) => {
+        const p = E.planWeek(sessions, date, E.DEFAULT_SETTINGS);
+        return { today: p.today, days: p.plan.map((x) => x.day), dropped: p.dropped };
+      };
+      t.eq(P([], '2027-01-04').days, ['mon', 'tue', null, 'thu', 'fri', 'sat', null], '평소 주');
+      t.eq(P([], '2027-01-05').days, ['mon', 'tue', 'thu', 'fri', 'sat', null], '월 빠짐 → 하루씩 밀기');
+      const thu = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue')], '2027-01-08');
+      t.eq([thu.today, thu.dropped], ['thu', ['sat']], '목 빠짐 → 금 Upper B, 토 생략');
+      const fri = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue'), mk('2027-01-07', 'thu')], '2027-01-09');
+      t.eq([fri.days, fri.dropped], [['sat', 'fri'], []], '금 빠짐 → 토 Aesthetics, 일 Lower B');
+      const sat = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue'), mk('2027-01-07', 'thu'), mk('2027-01-08', 'fri')], '2027-01-10');
+      t.eq([sat.today, sat.dropped], [null, ['sat']], '일요일엔 다음 날 Upper A와 겹치는 세션 안 넣음');
+      const sk = E.planWeek([], '2027-01-04', { ...E.DEFAULT_SETTINGS, examWeeks: [{ weekStart: '2027-01-04', mode: 'skipSat' }] });
+      t.ok(!sk.plan.some((p) => p.day === 'sat'), '시험 주간 토 생략');
+    },
+  },
+  {
     id: '30', name: '세션 요약: PR · 진전 · 하락 · 첫 기록',
     run(E, t) {
       const r = E.DEFAULT_ROUTINE;
