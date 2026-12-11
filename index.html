@@ -257,7 +257,7 @@ function warmupHint(v, rec) {
   if (!v.warmup || rec.weight == null) return '';
   const base = v.baseWeight || 0;
   const r = (p) => {
-    const w = E.roundTo((rec.weight + base) * p - base, v.increment);
+    const w = E.stepDown(rec.weight, (rec.weight + base) * p - base, v.increment);
     return w > 0 ? fmt(w) : '빈 기구';
   };
   return `<div>워밍업 (세트 수 제외${base ? ', 원판 기준' : ''}): ${r(0.5)}x8 → ${r(0.7)}x5 → ${r(0.85)}x2</div>`;
@@ -539,6 +539,7 @@ function renderExInfo(en, v, ei) {
       <div><b>지난 기록</b></div>${lastRecords(v)}
       ${warmupHint(v, rec)}
       <div class="field"><label>기구 세팅 메모 (좌석·핀 위치)</label><input data-c="setup" data-id="${esc(v.id)}" value="${esc(v.setupNote || '')}" placeholder="예: 좌석 3, 벤치 2칸"></div>
+      ${v.category !== 'bodyweight' ? incField(v) : ''}
       ${v.category !== 'bodyweight' ? `<div class="field"><label>기본 무게 (${v.unit}) · 원판 끼우는 기구의 바·슬레드. 세트에는 원판만 입력</label><input data-c="base" data-id="${esc(v.id)}" type="number" inputmode="decimal" step="any" value="${v.baseWeight || ''}" placeholder="모르면 비워 두기 (0)"></div>` : ''}
     </div>`;
   } else if (v.setupNote) {
@@ -570,12 +571,22 @@ function exHeader(en, v, ei, tag) {
     <div class="muted">${done}/${en.sets.length}</div></div>`;
 }
 
+function incField(v) {
+  const step = E.minPlateStep(v, S.settings.plates);
+  const opts = (v.unit === 'kg' ? [1, 1.25, 2.5, 5, 10] : [2.5, 5, 10, 15, 20]).filter((x) => !step || x % step === 0);
+  if (!opts.includes(v.increment)) opts.push(v.increment);
+  const hint = step
+    ? (E.plateSides(v) === 2 ? `양쪽에 끼우니 최소 ${fmt(step)}${v.unit} (가장 작은 원판 ×2)` : `한쪽에만 끼우니 최소 ${fmt(step)}${v.unit}`)
+    : /케이블|원암|커프/.test(v.name) || v.cable ? '케이블 보통 5lb' : /덤벨/.test(v.name) ? '덤벨 보통 5lb (2kg)' : '머신 핀 한 칸 차이 (5lb 또는 10lb)';
+  return `<div class="field"><label>증량 단위 (${v.unit}) · ${hint}</label><select data-c="inc" data-id="${esc(v.id)}">${opts.sort((a, b) => a - b).map((x) => `<option value="${x}" ${x === v.increment ? 'selected' : ''}>+${fmt(x)}${v.unit}</option>`).join('')}</select></div>`;
+}
+
 function plateLine(v, weight) {
-  const b = E.plateBreakdown(v, weight);
+  const b = E.plateBreakdown(v, weight, S.settings.plates);
   if (!b) return '';
   const list = b.plates.length ? b.plates.map(fmt).join(' + ') : '없음';
   const rest = b.rest > 0 ? ` <span class="warn-line" style="display:inline">(${fmt(b.rest)}${v.unit} 남음, 가까운 무게로)</span>` : '';
-  return `<div class="muted small" style="margin-top:4px">한쪽 원판 ${fmt(b.perSide)}${v.unit}: ${list}${rest}</div>`;
+  return `<div class="muted small" style="margin-top:4px">${b.sides === 2 ? `한쪽 원판 ${fmt(b.perSide)}${v.unit}` : `원판 ${fmt(b.perSide)}${v.unit}`}: ${list}${rest}</div>`;
 }
 
 function setRow(session, o, cur) {
@@ -895,6 +906,10 @@ function renderSettings() {
     <div class="muted small">일정은 요일 고정이 아니라 순서대로 반복 (한 바퀴 = 블록 1주). 8~13일 공백은 이어서·증량 없음, 14일+는 Upper A부터 약 90%·같은 주차 반복, 28일+는 블록 1주차부터 약 80%</div>
     <div class="row between" style="margin-top:8px"><span>부상 없이 끝낸 블록 수: <b>${st.injuryFreeBlocks}</b></span><span class="row"><button class="sm" data-a="injuryFree" data-d="-1">−</button><button class="sm" data-a="injuryFree" data-d="1">+</button></span></div>
     <div class="muted">시험·바쁜 바퀴: ${Object.entries(st.cycleOverrides || {}).map(([i, o]) => `${o.block ? `B${o.block} W${o.week}` : `${+i + 1}번째 바퀴`} ${E.overrideMode(st, i) === 'deload' ? '디로드' : 'Aesthetics 생략'} <button class="sm ghost" data-a="delOverride" data-i="${i}">✕</button>`).join(' · ') || '없음'} (대시보드에서 이번 바퀴 설정)</div>
+  </div>
+  <div class="card"><h2>헬스장 원판</h2>
+    <div class="muted small">원판 끼우는 기구의 원판 계산과 최소 증량 단위(양쪽: 가장 작은 원판 ×2, T바처럼 한쪽: 가장 작은 원판)에 사용</div>
+    ${['lb', 'kg'].map((u) => `<div class="field"><label>${u} 원판 (쉼표로 구분)</label><input data-c="plates" data-u="${u}" inputmode="decimal" value="${(st.plates?.[u] || []).join(', ')}"></div>`).join('')}
   </div>
   <div class="card"><h2>휴식 타이머 (초, 범위의 중간값으로 시작)</h2>
     <div class="muted small">한쪽씩: 좌우 사이에는 쉬지 않고(불가리안은 숨차면 30~60초), 양쪽 끝난 뒤 타이머 시작</div>
@@ -1447,7 +1462,8 @@ const actions = {
     else S.routine.exercises.push(e);
     normalizeOrder(e.day);
     ui.modal = null;
-    toast('루틴 저장');
+    const changed = E.normalizeIncrements({ exercises: [e] }, S.settings);
+    toast(changed.length ? `루틴 저장 · 원판 기준으로 증량 단위 조정 (+${fmt(e.increment)}${e.unit})` : '루틴 저장');
     commit();
   },
   exDelete() {
@@ -1521,6 +1537,27 @@ const changes = {
     commit();
   },
   pickDay(el) { ui.pickDay = el.value; render(); },
+  inc(el) {
+    const item = E.findRoutineItem(S.routine, el.dataset.id);
+    if (!item) return;
+    item.increment = num(el.value) || item.increment;
+    const s = activeSession();
+    for (const en of s?.entries || []) {
+      if (en.exerciseId !== el.dataset.id || en.sets.some((x) => x.done)) continue;
+      en.rec = E.recommend(view(en), ctxFor(s.date, s.phase));
+      for (const set of en.sets) if (!set.touched && en.rec.weight != null) set.weight = en.rec.weight;
+    }
+    toast(`증량 단위 +${fmt(item.increment)}${item.unit}`);
+    commit();
+  },
+  plates(el) {
+    const list = el.value.split(/[,\s]+/).map(num).filter((x) => x > 0);
+    if (!list.length) return toast('원판 무게를 쉼표로 입력하세요');
+    S.settings.plates[el.dataset.u] = [...new Set(list)].sort((a, b) => b - a);
+    const changed = E.normalizeIncrements(S.routine, S.settings);
+    toast(changed.length ? `원판 기준에 맞춰 증량 단위 조정: ${changed.join(', ')}` : '원판 목록 저장');
+    commit();
+  },
   cycleOverride(el) {
     const r = rotNow();
     if (el.value) S.settings.cycleOverrides[r.idx] = { mode: el.value, block: r.block, week: r.week };

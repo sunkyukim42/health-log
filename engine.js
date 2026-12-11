@@ -281,8 +281,8 @@ export const DEFAULT_ROUTINE = {
     }),
 
     ex('fri-lp-calf', 'fri', 1, '레그프레스 카프 레이즈 (무릎 편 상태)', 4, 10, 15, 'isolation', 'calves', {
-      partials: true, cue: '바닥에서 1.5~2초 정지',
-      alts: [alt('alt-smith-calf', '스미스 스탠딩 카프', 1), alt('alt-standing-calf-machine', '스탠딩 카프 머신', 2)],
+      partials: true, increment: 10, cue: '바닥에서 1.5~2초 정지',
+      alts: [alt('alt-smith-calf', '스미스 스탠딩 카프', 1, 'lb', 10), alt('alt-standing-calf-machine', '스탠딩 카프 머신', 2)],
     }),
     ex('fri-rdl', 'fri', 2, '루마니안 데드리프트', 3, 6, 10, 'compound', 'hamstrings', {
       warmup: true, cue: '허리 중립, 스트랩 사용',
@@ -352,6 +352,7 @@ export const DEFAULT_SETTINGS = {
   lastBackupAt: null,
   onboardingDone: false,
   profile: { heightCm: 179, birthYear: 2003 },
+  plates: { lb: [40, 25, 10, 5], kg: [25, 20, 15, 10, 5, 2.5, 1.25] },
 };
 
 /* ---------------- state ---------------- */
@@ -387,8 +388,13 @@ export function migrate(raw) {
   }
   const base = createInitialState();
   for (const k of Object.keys(base)) if (s[k] === undefined) s[k] = base[k];
-  s.settings = { ...base.settings, ...s.settings, rest: { ...base.settings.rest, ...(s.settings.rest || {}) } };
+  s.settings = {
+    ...base.settings, ...s.settings,
+    rest: { ...base.settings.rest, ...(s.settings.rest || {}) },
+    plates: { ...base.settings.plates, ...(s.settings.plates || {}) },
+  };
   s.body = { ...base.body, ...s.body };
+  normalizeIncrements(s.routine, s.settings);
   return s;
 }
 
@@ -514,6 +520,13 @@ export function roundTo(w, inc) {
   if (!inc) return w;
   return Math.round(Math.round(w / inc) * inc * 1000) / 1000;
 }
+// Steps down from a weight that was actually used, so stacks that start at an offset (15, 25, 35…) stay on the stack.
+export function stepDown(from, target, inc) {
+  if (!inc || target >= from) return Math.min(from, target);
+  const k = Math.ceil((from - target) / inc - 1e-9);
+  return Math.max(0, Math.round((from - k * inc) * 1000) / 1000);
+}
+export const stepBy = (from, inc, n = 1) => Math.max(0, Math.round((from + inc * n) * 1000) / 1000);
 export function roundDown(w, inc) {
   if (!inc) return w;
   return Math.round(Math.floor(w / inc + 1e-9) * inc * 1000) / 1000;
@@ -629,14 +642,14 @@ export function recommend(ex, ctx) {
     }
     const base = ex.baseWeight || 0;
     return out({
-      mode: 'deload', weight: Math.max(0, roundDown((last.weight + base) * 0.875 - base, inc)),
+      mode: 'deload', weight: stepDown(last.weight, (last.weight + base) * 0.875 - base, inc),
       reason: `디로드: 작업 중량 ${fmtW(last.weight + base)}${u}${base ? ' (기본 무게 포함)' : ''}의 약 87%, 세트 절반, RIR 3~4`,
     });
   }
 
   if (pain.exactSeverity >= 2 && ex.category !== 'bodyweight') {
     return out({
-      weight: Math.max(0, roundTo(last.weight - inc, inc)),
+      weight: stepBy(last.weight, inc, -1),
       targetReps: Array(planned).fill(Math.max(lo, hi - 2)),
       flags: ['pain', 'painReduce'],
       reason: `최근 ${PAIN_WINDOW_DAYS}일 통증 기록 (강도 ${pain.exactSeverity}) → 한 단계 감량 (-${inc}${u})`,
@@ -663,7 +676,7 @@ export function recommend(ex, ctx) {
     const base = ex.baseWeight || 0;
     const ratio = gap >= RETURN_DEEP_DAYS ? 0.8 : 0.9;
     return out({
-      weight: Math.max(0, roundDown((last.weight + base) * ratio - base, inc)),
+      weight: stepDown(last.weight, (last.weight + base) * ratio - base, inc),
       targetReps: Array(planned).fill(Math.max(lo, hi - 2)), flags: ['returnReduce'],
       reason: `${gap}일 공백: 마지막 무게 ${fmtW(last.weight)}${u}의 약 ${Math.round(ratio * 100)}%로 복귀, 다음 세션부터 정상 진행`,
     });
@@ -712,7 +725,7 @@ export function recommend(ex, ctx) {
     const minR = known.length ? Math.min(...known) : '?';
     const why = prevTop ? `2회 연속 상단 ${top}회` : `지난 ${last.reps.length}세트 모두 ${top}회 이상 @RIR${minR}`;
     return out({
-      weight: roundTo(last.weight + inc, inc), targetReps: Array(planned).fill(newTarget), minReps: lo,
+      weight: stepBy(last.weight, inc), targetReps: Array(planned).fill(newTarget), minReps: lo,
       flags: [...flags, 'increase'],
       reason: `${why} → +${fmtW(inc)}${u}${rirNote}`,
     });
@@ -720,7 +733,7 @@ export function recommend(ex, ctx) {
 
   if (last.reps[0] < lo) {
     return out({
-      weight: Math.max(0, roundTo(last.weight - inc, inc)), targetReps: Array(planned).fill(lo),
+      weight: stepBy(last.weight, inc, -1), targetReps: Array(planned).fill(lo),
       flags: [...flags, 'reduceSuggested'], holdWeight: last.weight,
       reason: `첫 세트 ${last.reps[0]}회 < 하단 ${lo}회 → 한 단계 감량 제안 (유지하려면 ${fmtW(last.weight)}${u})`,
     });
@@ -808,14 +821,40 @@ export function entryVolume(entry) {
 
 /* ---------------- load guide · plates ---------------- */
 
-const TWO_SIDED_PLATES = /스미스|핵스쿼트|펜듈럼|레그프레스/;
+const TWO_SIDED_PLATES = /스미스|핵스쿼트|펜듈럼|레그프레스|루마니안|데드리프트|바벨/;
+const ONE_SIDED_PLATES = /T바/;
+
+export const plateSides = (v) => {
+  if (!v || v.category === 'bodyweight' || /덤벨/.test(v.name)) return 0;
+  return TWO_SIDED_PLATES.test(v.name) ? 2 : ONE_SIDED_PLATES.test(v.name) ? 1 : 0;
+};
+
+// Smallest possible change for plate-loaded lifts: smallest plate on each loaded side.
+export function minPlateStep(v, plates = DEFAULT_SETTINGS.plates) {
+  const sides = plateSides(v);
+  const list = plates?.[v?.unit];
+  return sides && list?.length ? Math.min(...list) * sides : null;
+}
+
+// Raises increments that the available plates can't produce (e.g. 5lb on a two-sided machine with 5lb plates).
+export function normalizeIncrements(routine, settings) {
+  const changed = [];
+  const items = (routine?.exercises || []).flatMap((e) => [e, ...(e.alternatives || [])]);
+  for (const it of items) {
+    const step = minPlateStep(it, settings?.plates);
+    if (!step || !it.increment) continue;
+    const ok = Math.ceil(it.increment / step - 1e-9) * step;
+    if (ok !== it.increment) { it.increment = ok; changed.push(it.name); }
+  }
+  return changed;
+}
 
 // How the weight of this exercise is logged: 'single' (one side / one dumbbell), 'plates' (both sides summed), or null.
 export function loadType(v) {
   if (!v || v.category === 'bodyweight') return null;
   if (/불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name) || v.perSide) return 'single';
   if (/덤벨/.test(v.name)) return 'single';
-  if (TWO_SIDED_PLATES.test(v.name) || /T바/.test(v.name)) return 'plates';
+  if (plateSides(v)) return 'plates';
   return null;
 }
 
@@ -826,23 +865,23 @@ export function loadGuide(v) {
     if (/원암|한 팔|사이드 라잉|커프/.test(v.name)) return '한쪽 무게 · 횟수는 약한 쪽';
     return '덤벨 1개 무게';
   }
-  if (t === 'plates') return `원판 양쪽 합계${v.baseWeight ? ` · 기본 ${fmtW(v.baseWeight)}${v.unit} 별도` : ' · 기본 무게는 기록·세팅에서'}`;
+  if (t === 'plates') return `${plateSides(v) === 2 ? '원판 양쪽 합계' : '끼운 원판 합계'}${v.baseWeight ? ` · 기본 ${fmtW(v.baseWeight)}${v.unit} 별도` : ' · 기본 무게는 기록·세팅에서'}`;
   return '';
 }
 
 export const isPerSideReps = (v) => !!v && (v.perSide || /불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name));
 
-const PLATES = { kg: [25, 20, 15, 10, 5, 2.5, 1.25], lb: [45, 35, 25, 10, 5, 2.5] };
-
-// Plates per side for a two-sided plate-loaded machine, given the logged plate total.
-export function plateBreakdown(v, total) {
-  if (!v || total == null || total <= 0 || !TWO_SIDED_PLATES.test(v.name)) return null;
-  let left = total / 2;
+// Plates per loaded side, given the logged plate total. Uses the gym's plate list from settings.
+export function plateBreakdown(v, total, plates = DEFAULT_SETTINGS.plates) {
+  const sides = plateSides(v);
+  if (!sides || total == null || total <= 0) return null;
+  const list = [...(plates?.[v.unit] || DEFAULT_SETTINGS.plates[v.unit] || [])].sort((a, b) => b - a);
+  let left = total / sides;
   const out = [];
-  for (const p of PLATES[v.unit] || PLATES.lb) {
+  for (const p of list) {
     while (left >= p - 1e-9) { out.push(p); left = Math.round((left - p) * 1000) / 1000; }
   }
-  return { perSide: total / 2, plates: out, rest: left };
+  return { sides, perSide: total / sides, plates: out, rest: left };
 }
 
 /* ---------------- session summary ---------------- */

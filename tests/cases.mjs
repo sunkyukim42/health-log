@@ -426,13 +426,33 @@ export const cases = [
       const b = E.plateBreakdown(smith, 55);
       t.eq([b.perSide, b.plates, b.rest], [27.5, [25, 2.5], 0], 'smith 55kg → 25+2.5 per side');
       const hack = E.resolveExercise(E.DEFAULT_ROUTINE, 'tue-pendulum');
-      t.eq(E.plateBreakdown(hack, 180).plates, [45, 45], 'hack 180lb → 45+45');
+      t.eq(E.plateBreakdown(hack, 180).plates, [40, 40, 10], 'hack 180lb → 40+40+10 (5·10·25·40lb 원판)');
+      t.eq(E.plateBreakdown(hack, 180, { lb: [45, 25, 10, 5] }).plates, [45, 45], '설정한 원판 목록 사용');
+      const tbar = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-tbar');
+      t.eq([E.plateBreakdown(tbar, 75).sides, E.plateBreakdown(tbar, 75).plates], [1, [40, 25, 10]], 'T바는 한쪽에만');
       t.eq(E.plateBreakdown(E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-neutral-lat'), 100), null, 'stack machine → none');
       t.includes(E.loadGuide(smith), '원판 양쪽 합계', 'smith guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'alt-incline-db-press')), '덤벨 1개', 'db guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), '한쪽', 'one-arm guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-bulgarian')), '한쪽 다리', 'bulgarian guide');
       t.ok(E.isPerSideReps(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), 'one-arm /측');
+    },
+  },
+  {
+    id: '29d', name: '증량 단위: 스택 시작점 유지 · 양쪽 원판은 최소 원판×2',
+    run(E, t) {
+      const ext = { ...E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-leg-ext'), increment: 10 };
+      const up = [S('2027-01-01', 'overload', [En(ext.id, 'lb', reps3(25, 17, 17, 17))])];
+      t.eq(E.recommend(ext, { phase: 'overload', sessions: up, painLogs: [], date: '2027-01-08' }).weight, 35, '25 → 35 (40 아님)');
+      const back = E.recommend(ext, { phase: 'overload', sessions: [S('2027-01-01', 'overload', [En(ext.id, 'lb', reps3(55, 15, 15, 15))])], painLogs: [], date: '2027-01-20' });
+      t.eq(back.weight, 45, '55의 90% = 49.5 → 스택에 있는 45');
+      const r = E.clone(E.DEFAULT_ROUTINE);
+      E.findExercise(r, 'tue-leg-press').increment = 5;
+      E.findExercise(r, 'thu-tbar').increment = 5;
+      const changed = E.normalizeIncrements(r, E.DEFAULT_SETTINGS);
+      t.eq([E.findExercise(r, 'tue-leg-press').increment, E.findExercise(r, 'thu-tbar').increment], [10, 5], '레그프레스 5 → 10, T바는 5 그대로');
+      t.ok(changed.length === 1, 'changed list');
+      t.eq(E.minPlateStep(E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith')), 2.5, 'kg 스미스 1.25×2');
     },
   },
   {
