@@ -213,6 +213,7 @@ export const DEFAULT_ROUTINE = {
     fri: { title: 'Lower B', focus: '종아리 · 햄스트링/둔근 · 대퇴직근 · 복근' },
     sat: { title: 'Aesthetics', focus: '어깨 너비 · 팔 · 전완' },
     sun: { title: '휴식', focus: '걷기', cardio: 'Zone 2 20~30분 (선택)' },
+    extra: { title: '추가 (선택)', focus: '세션 끝나고 시간 여유 있을 때' },
   },
   exercises: [
     ex('mon-incline-smith', 'mon', 1, '인클라인 스미스 프레스 (20~30°)', 3, 6, 10, 'compound', 'chest', {
@@ -315,8 +316,23 @@ export const DEFAULT_ROUTINE = {
     ex('sat-wrist-ext', 'sat', 8, '지지 리스트 익스텐션', 2, 15, 25, 'isolation', 'forearms', {
       cue: '손목 펴는 쪽. 가벼운 무게로 천천히, RIR 1~2, 실패·반동 금지',
     }),
+
+    ...EXTRA_EXERCISES(),
   ],
 };
+
+// Optional finishers: added from the session screen when there's time. Not part of weekly targets.
+export const EXTRA_DAY = 'extra';
+function EXTRA_EXERCISES() {
+  return [
+    ex('extra-torso-rotation', 'extra', 1, '토르소 로테이션 머신', 2, 12, 15, 'isolation', 'abs', {
+      perSide: true, cue: '골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽',
+    }),
+    ex('extra-ab-crunch', 'extra', 2, '앱도미널 크런치 머신', 2, 10, 15, 'isolation', 'abs', {
+      cue: '팔로 당기지 말고 갈비뼈를 골반 쪽으로 말기. 내릴 때 2초',
+    }),
+  ];
+}
 
 export const MUSCLE_LABEL = {
   sideDelt: '측면 삼각', rearDelt: '후면 삼각', frontDelt: '전면 삼각', back: '등', chest: '가슴',
@@ -395,6 +411,10 @@ export function migrate(raw) {
   };
   if (s.settings.plates.lb?.join() === '40,25,10,5') s.settings.plates.lb = [...base.settings.plates.lb];
   s.body = { ...base.body, ...s.body };
+  if (!s.routine.days[EXTRA_DAY]) {
+    s.routine.days[EXTRA_DAY] = clone(DEFAULT_ROUTINE.days[EXTRA_DAY]);
+    for (const e of EXTRA_EXERCISES()) if (!findExercise(s.routine, e.id)) s.routine.exercises.push(e);
+  }
   normalizeIncrements(s.routine, s.settings);
   return s;
 }
@@ -1114,7 +1134,7 @@ export function muscleOfEntry(routine, entry) {
 export function weeklyTargets(routine) {
   const t = {};
   for (const m of MUSCLE_ORDER) t[m] = 0;
-  for (const e of routine.exercises) t[e.muscle] = (t[e.muscle] || 0) + e.sets;
+  for (const e of routine.exercises) if (e.day !== EXTRA_DAY) t[e.muscle] = (t[e.muscle] || 0) + e.sets;
   return t;
 }
 

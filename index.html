@@ -568,7 +568,7 @@ function exHeader(en, v, ei, tag) {
     <div>${tag ? `<span class="pair-tag">${tag}</span> ` : ''}<span class="ex-name">${ei + 1}. ${esc(v?.name || en.exerciseId)}</span>${sub}
       <div class="ex-sub">${v ? `${v.repRange[0]}–${v.repRange[1]}회${E.isPerSideReps(v) ? '/측' : ''} · ${v.unit}${v.category === 'compound' ? ' · 복합' : ''}` : ''}</div>
       ${E.loadGuide(v) ? `<div class="ex-sub">기록: ${esc(E.loadGuide(v))}</div>` : ''}</div>
-    <div class="muted">${done}/${en.sets.length}</div></div>`;
+    <div class="muted">${en.optional ? '<span class="badge">선택</span> ' : ''}${done}/${en.sets.length}${en.optional && !done ? ` <button class="sm ghost" data-a="removeExtra" data-e="${ei}">빼기</button>` : ''}</div></div>`;
 }
 
 function incField(v) {
@@ -647,6 +647,17 @@ function renderSession(session) {
     }
     if (isOpen) html += order.map((o) => setRow(session, o, cur && cur.e === o.e && cur.s === o.s)).join('');
     html += `</section>`;
+  }
+  const extras = E.dayExercises(S.routine, E.EXTRA_DAY).filter((x) => !session.entries.some((en) => en.exerciseId === x.id));
+  if (extras.length && session.phase !== 'deload') {
+    const ctx = ctxFor(session.date, session.phase);
+    html += `<div class="card"><b>시간 여유 있으면 (선택)</b> <span class="muted small">안 해도 진행에 영향 없음</span>
+      ${extras.map((x) => {
+        const r = E.recommend(x, ctx);
+        const line = r.mode === 'startFinder' ? '시작 무게 찾기' : `${E.recWeightLabel(r, x.unit)} · ${r.targetReps.join('/')}회`;
+        return `<div class="list-item row between"><span class="grow"><b>${esc(x.name)}</b> <span class="muted">${r.sets}×${x.repRange[0]}–${x.repRange[1]}${E.isPerSideReps(x) ? '/측' : ''}</span><br><span class="muted small">${line}</span></span><button class="sm" data-a="addExtra" data-id="${esc(x.id)}">+ 추가</button></div>`;
+      }).join('')}
+      ${['tue', 'fri'].includes(session.templateDay) ? '<div class="muted small">오늘은 이미 복근 운동이 있어요. 하더라도 1~2세트만</div>' : ''}</div>`;
   }
   html += `<div class="row"><button class="primary grow" data-a="finishOpen">세션 종료</button><button class="danger" data-a="abandon">버리기</button></div>`;
   return html;
@@ -920,7 +931,7 @@ function renderSettings() {
     <div class="muted">iPhone Safari는 진동을 지원하지 않고, 화면이 꺼지면 소리가 나지 않아요. 남은 시간은 항상 정확합니다.</div>
   </div>
   <div class="card"><h2>루틴 편집</h2>
-    <div class="seg">${E.TRAINING_DAYS.map((k) => `<button class="sm ${ui.editDay === k ? 'on' : ''}" data-a="editDay" data-d="${k}">${dayTitle(k)}</button>`).join('')}</div>
+    <div class="seg">${[...E.TRAINING_DAYS, E.EXTRA_DAY].map((k) => `<button class="sm ${ui.editDay === k ? 'on' : ''}" data-a="editDay" data-d="${k}">${dayTitle(k)}</button>`).join('')}</div>
     ${dayList.map((e, i) => `<div class="list-item row between"><span class="grow small"><b>${i + 1}.</b> ${esc(e.name)}<br><span class="muted">${e.sets}×${e.repRange[0]}–${e.repRange[1]} · ${e.unit} · +${e.increment}${e.strictProgression ? ' · 엄격' : ''}${e.partialsAllowed ? ' · 부분' : ''}${e.supersetGroup ? ' · SS' : ''}</span></span>
       <span class="row"><button class="sm" data-a="moveEx" data-id="${e.id}" data-d="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="sm" data-a="moveEx" data-id="${e.id}" data-d="1" ${i === dayList.length - 1 ? 'disabled' : ''}>↓</button><button class="sm" data-a="editEx" data-id="${e.id}">편집</button></span></div>`).join('')}
     <div class="row" style="margin-top:8px"><button class="sm" data-a="editEx" data-id="">+ 종목 추가</button><button class="sm ghost" data-a="resetRoutine">루틴 v4 기본값으로</button></div>
@@ -1015,7 +1026,7 @@ function renderModal() {
     h = `<h2>${m.isNew ? '종목 추가' : '종목 편집'}</h2>
       <div class="field"><label>이름</label><input id="eName" value="${esc(e.name)}"></div>
       <div class="grid3 field">
-        <div><label>세션</label><select id="eDay">${E.TRAINING_DAYS.map((k) => `<option value="${k}" ${e.day === k ? 'selected' : ''}>${dayTitle(k)}</option>`).join('')}</select></div>
+        <div><label>세션</label><select id="eDay">${[...E.TRAINING_DAYS, E.EXTRA_DAY].map((k) => `<option value="${k}" ${e.day === k ? 'selected' : ''}>${dayTitle(k)}</option>`).join('')}</select></div>
         <div><label>세트</label><input id="eSets" type="number" value="${e.sets}"></div>
         <div><label>단위</label><select id="eUnit"><option ${e.unit === 'lb' ? 'selected' : ''}>lb</option><option ${e.unit === 'kg' ? 'selected' : ''}>kg</option></select></div>
         <div><label>반복 하단</label><input id="eLo" type="number" value="${e.repRange[0]}"></div>
@@ -1221,9 +1232,26 @@ const actions = {
   finishPainAdd() { ui.modal.pains.push({ ...ui.modal.pain }); ui.modal.pain = newPain(); renderModal(); },
   finishPainDel(el) { ui.modal.pains.splice(+el.dataset.i, 1); renderModal(); },
   mSev(el) { ui.modal.pain.severity = +el.dataset.n; renderModal(); },
+  addExtra(el) {
+    const s = activeSession();
+    const v = E.resolveExercise(S.routine, el.dataset.id);
+    if (!s || !v) return;
+    s.entries.push({ ...makeEntry(v, ctxFor(s.date, s.phase), 'straight'), optional: true });
+    ui.open[s.entries.length - 1] = true;
+    commit();
+  },
+  removeExtra(el) {
+    const s = activeSession();
+    const i = +el.dataset.e;
+    if (!s?.entries[i]?.optional || s.entries[i].sets.some((x) => x.done)) return;
+    s.entries.splice(i, 1);
+    ui.open = {};
+    commit();
+  },
   finishSave() {
     const s = activeSession();
     const m = ui.modal;
+    s.entries = s.entries.filter((en) => !en.optional || en.sets.some((x) => x.done));
     s.status = 'done';
     s.endedAt = Date.now();
     s.fatigue = m.fatigue;

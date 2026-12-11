@@ -461,6 +461,21 @@ export const cases = [
     },
   },
   {
+    id: '29f', name: '선택 운동 (토르소 로테이션 · 앱도미널): 주간 목표 제외, 기존 데이터에 추가',
+    run(E, t) {
+      const tg = E.weeklyTargets(E.DEFAULT_ROUTINE);
+      t.eq(Object.values(tg).reduce((a, b) => a + b, 0), 104, '주간 목표 104 그대로');
+      t.eq(E.dayExercises(E.DEFAULT_ROUTINE, 'extra').map((e) => e.id), ['extra-torso-rotation', 'extra-ab-crunch'], 'extras');
+      t.ok(!E.TRAINING_DAYS.some((d) => E.sessionPlan(E.DEFAULT_ROUTINE, d, E.DEFAULT_SETTINGS, 1).some((e) => e.day === 'extra')), '기본 세션엔 없음');
+      const old = E.createInitialState();
+      delete old.routine.days.extra;
+      old.routine.exercises = old.routine.exercises.filter((e) => e.day !== 'extra');
+      const m = E.migrate(old);
+      t.eq(E.dayExercises(m.routine, 'extra').length, 2, '마이그레이션으로 추가');
+      t.ok(E.isPerSideReps(E.resolveExercise(m.routine, 'extra-torso-rotation')), '토르소 로테이션은 좌우 각각');
+    },
+  },
+  {
     id: '29d', name: '증량 단위: 스택 시작점 유지 · 양쪽 원판은 최소 원판×2',
     run(E, t) {
       const ext = { ...E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-leg-ext'), increment: 10 };
