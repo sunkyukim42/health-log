@@ -426,10 +426,12 @@ export const cases = [
       const b = E.plateBreakdown(smith, 55);
       t.eq([b.perSide, b.plates, b.rest], [27.5, [25, 2.5], 0], 'smith 55kg → 25+2.5 per side');
       const hack = E.resolveExercise(E.DEFAULT_ROUTINE, 'tue-pendulum');
-      t.eq(E.plateBreakdown(hack, 180).plates, [40, 40, 10], 'hack 180lb → 40+40+10 (5·10·25·40lb 원판)');
-      t.eq(E.plateBreakdown(hack, 180, { lb: [45, 25, 10, 5] }).plates, [45, 45], '설정한 원판 목록 사용');
+      t.eq(E.plateBreakdown(hack, 180).plates, [45, 45], 'hack 180lb → 45+45 (5·10·25·45lb 원판)');
+      t.eq(E.plateBreakdown(hack, 180, { lb: [40, 25, 10, 5] }).plates, [40, 40, 10], '설정한 원판 목록 사용');
       const tbar = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-tbar');
-      t.eq([E.plateBreakdown(tbar, 75).sides, E.plateBreakdown(tbar, 75).plates], [1, [40, 25, 10]], 'T바는 한쪽에만');
+      t.eq([E.plateBreakdown(tbar, 75).sides, E.plateBreakdown(tbar, 75).plates], [1, [45, 25, 5]], 'T바는 한쪽에만');
+      const old = E.migrate({ ...E.createInitialState(), settings: { ...E.DEFAULT_SETTINGS, plates: { lb: [40, 25, 10, 5] } } });
+      t.eq(old.settings.plates.lb, [45, 25, 10, 5], '이전 기본값 40lb → 45lb로 교체');
       t.eq(E.plateBreakdown(E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-neutral-lat'), 100), null, 'stack machine → none');
       t.includes(E.loadGuide(smith), '원판 양쪽 합계', 'smith guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'alt-incline-db-press')), '덤벨 1개', 'db guide');

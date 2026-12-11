@@ -352,7 +352,7 @@ export const DEFAULT_SETTINGS = {
   lastBackupAt: null,
   onboardingDone: false,
   profile: { heightCm: 179, birthYear: 2003 },
-  plates: { lb: [40, 25, 10, 5], kg: [25, 20, 15, 10, 5, 2.5, 1.25] },
+  plates: { lb: [45, 25, 10, 5], kg: [25, 20, 15, 10, 5, 2.5, 1.25] },
 };
 
 /* ---------------- state ---------------- */
@@ -393,6 +393,7 @@ export function migrate(raw) {
     rest: { ...base.settings.rest, ...(s.settings.rest || {}) },
     plates: { ...base.settings.plates, ...(s.settings.plates || {}) },
   };
+  if (s.settings.plates.lb?.join() === '40,25,10,5') s.settings.plates.lb = [...base.settings.plates.lb];
   s.body = { ...base.body, ...s.body };
   normalizeIncrements(s.routine, s.settings);
   return s;
