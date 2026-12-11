@@ -567,6 +567,35 @@ export function painStatus(ex, painLogs, date) {
 
 /* ---------------- recommendation engine ---------------- */
 
+// A staged increase in progress: the last entry was recommended split across two weights and logged that way.
+function stepLoadState(entry) {
+  if (!entry?.rec?.flags?.includes('stepLoad')) return null;
+  const sets = doneSets(entry).filter((s) => s.weight != null);
+  if (!sets.length) return null;
+  const heavy = Math.max(...sets.map((s) => s.weight));
+  const light = Math.min(...sets.map((s) => s.weight));
+  if (heavy === light) return null;
+  return { heavy, light, heavySets: sets.filter((s) => s.weight === heavy), lightSets: sets.filter((s) => s.weight !== heavy) };
+}
+
+function stepLoadRec(heavy, light, n, planned, lo, top, heavyReps, lightReps) {
+  const setWeights = Array.from({ length: planned }, (_, i) => (i < n ? heavy : light));
+  const lightFill = lightReps.length ? lightReps[lightReps.length - 1] : top;
+  const tail = lightReps.slice(Math.max(0, lightReps.length - (planned - n)));
+  const targetReps = setWeights.map((w, i) => (i < n
+    ? Math.max(lo, heavyReps[i] ?? lo)
+    : Math.min(top, tail[i - n] ?? lightFill)));
+  return { weight: heavy, setWeights, targetReps, minReps: lo };
+}
+
+export function recWeightLabel(r, u) {
+  if (r.weight == null) return '–';
+  const sw = r.setWeights;
+  if (!sw || new Set(sw).size < 2) return `${fmtW(r.weight)}${u}`;
+  const heavyN = sw.filter((w) => w === sw[0]).length;
+  return `${fmtW(sw[0])}${u}×${heavyN}세트 + ${fmtW(sw[sw.length - 1])}${u}×${sw.length - heavyN}세트`;
+}
+
 function weakestPlusOne(reps, planned, cap, fill) {
   const t = Array.from({ length: planned }, (_, i) => (reps[i] != null ? reps[i] : fill));
   let idx = 0;
@@ -608,6 +637,9 @@ export function recommend(ex, ctx) {
   const work = hist.filter((h) => h.session.phase !== 'deload');
   const pain = painStatus(ex, painLogs, date);
   const last = work[0] ? summarize(work[0], ex) : null;
+  // Mid staged increase: pain, gap, and deload rules work from the lighter weight.
+  const step = last && ex.category !== 'bodyweight' ? stepLoadState(work[0].entry) : null;
+  if (step) last.weight = step.light;
 
   if (ex.category === 'bodyweight') rec.mode = 'bodyweight';
   const from = work[0]?.entry.convertedFrom;
@@ -694,6 +726,30 @@ export function recommend(ex, ctx) {
 
   if (ex.category === 'bodyweight') return bodyweightRec(ex, last, planned, out);
 
+  if (step) {
+    const n = step.heavySets.length;
+    const ok = step.heavySets.every((s) => s.reps >= lo);
+    const heavyReps = step.heavySets.map((s) => s.reps);
+    const lightReps = step.lightSets.map((s) => s.reps);
+    const H = `${fmtW(step.heavy)}${u}`;
+    if (ok && n + 1 >= planned) {
+      return out({
+        weight: step.heavy, targetReps: Array.from({ length: planned }, (_, i) => Math.max(lo, heavyReps[i] ?? lo)), minReps: lo,
+        flags: ['stepDone', 'increase'],
+        reason: `나눠서 올리기 마지막: 이번엔 ${planned}세트 모두 ${H}. 다음부터 이 무게에서 횟수 늘리기`,
+      });
+    }
+    const nn = ok ? n + 1 : n;
+    const topLight = last.weight > 0 && inc / last.weight > BIG_JUMP_RATIO ? hi + 2 : hi;
+    return out({
+      ...stepLoadRec(step.heavy, step.light, nn, planned, lo, topLight, heavyReps, lightReps),
+      flags: ['stepLoad', ok ? 'increase' : 'hold'],
+      reason: ok
+        ? `${H} ${n}세트 모두 ${lo}회 이상 → 이번엔 앞 ${nn}세트를 ${H}로`
+        : `${H} 세트가 ${lo}회 미만 → 같은 배분으로 한 번 더 (앞 ${nn}세트만 ${H})`,
+    });
+  }
+
   const bigJump = last.weight > 0 && inc / last.weight > BIG_JUMP_RATIO;
   const top = bigJump ? hi + 2 : hi;
   const repsTop = (s) => s.reps.length >= s.planned && s.reps.every((r) => r >= top);
@@ -725,6 +781,14 @@ export function recommend(ex, ctx) {
     const known = last.rirs.filter((r) => r != null);
     const minR = known.length ? Math.min(...known) : '?';
     const why = prevTop ? `2회 연속 상단 ${top}회` : `지난 ${last.reps.length}세트 모두 ${top}회 이상 @RIR${minR}`;
+    if (bigJump && planned > 1) {
+      const heavy = stepBy(last.weight, inc);
+      return out({
+        ...stepLoadRec(heavy, last.weight, 1, planned, lo, top, [], last.reps),
+        flags: [...flags, 'increase', 'stepLoad'],
+        reason: `${why} → +${fmtW(inc)}${u}는 ${Math.round((inc / last.weight) * 100)}% 증량이라 나눠서 올리기: 첫 세트만 ${fmtW(heavy)}${u}, 나머지는 ${fmtW(last.weight)}${u}${rirNote}`,
+      });
+    }
     return out({
       weight: stepBy(last.weight, inc), targetReps: Array(planned).fill(newTarget), minReps: lo,
       flags: [...flags, 'increase'],
@@ -1247,7 +1311,7 @@ export function exportMarkdown(state, range, today = localDate()) {
     for (const day of info.upcoming.length ? info.upcoming : TRAINING_DAYS) {
       for (const e of sessionPlan(routine, day, settings, info.block)) {
         const r = recommend(e, pctx);
-        L.push(`| ${routine.days[day].title} | ${e.name} | ${r.weight == null ? '–' : fmtW(r.weight) + e.unit} ${r.targetReps.join('/')} RIR${r.rir.join('~')} | ${r.reason} |`);
+        L.push(`| ${routine.days[day].title} | ${e.name} | ${recWeightLabel(r, e.unit)} ${r.targetReps.join('/')} RIR${r.rir.join('~')} | ${r.reason} |`);
       }
     }
   } else L.push('- 블록 시작 전');

@@ -234,7 +234,7 @@ function recLine(rec, v) {
   }
   const min = rec.minReps && rec.targetReps.some((r) => r > rec.minReps) ? ` · 최소 ${rec.minReps}` : '';
   const total = v.baseWeight && rec.weight != null ? ` <span class="muted">(원판 · 총 ${fmt(rec.weight + v.baseWeight)}${v.unit})</span>` : '';
-  return `<div class="rec">추천 <b>${fmt(rec.weight)}${v.unit}</b>${total} · 목표 ${rec.targetReps.join('/')}${min} · ${rir}${rec.sets !== v.sets ? ` · ${rec.sets}세트` : ''}</div>`;
+  return `<div class="rec">추천 <b>${E.recWeightLabel(rec, v.unit)}</b>${total} · 목표 ${rec.targetReps.join('/')}${min} · ${rir}${rec.sets !== v.sets ? ` · ${rec.sets}세트` : ''}</div>`;
 }
 
 function recFlags(rec) {
@@ -286,7 +286,7 @@ function makeEntry(ex, ctx, mode) {
     level: rec.level || 0,
     tags: [],
     sets: Array.from({ length: rec.sets }, (_, i) => ({
-      weight: ex.category === 'bodyweight' ? null : rec.weight,
+      weight: ex.category === 'bodyweight' ? null : rec.setWeights?.[i] ?? rec.weight,
       reps: rec.targetReps[i] ?? rec.minReps,
       partials: 0, rir: null, done: false, touched: false,
     })),
@@ -518,7 +518,7 @@ function renderToday() {
     if (info.phase === 'deload') html += `<div class="warn-line">디로드 주: 세트 절반, 작업 중량 85~90%, RIR 3~4</div>`;
     html += plan.map((ex, i) => {
       const r = E.recommend(ex, ctx);
-      const line = r.mode === 'startFinder' ? '시작 무게 찾기' : ex.category === 'bodyweight' ? `${r.targetReps.join('/')}회` : `${fmt(r.weight)}${ex.unit} × ${r.targetReps.join('/')}`;
+      const line = r.mode === 'startFinder' ? '시작 무게 찾기' : ex.category === 'bodyweight' ? `${r.targetReps.join('/')}회` : `${E.recWeightLabel(r, ex.unit)} · ${r.targetReps.join('/')}회`;
       return `<div class="list-item"><div class="row between"><span><b>${i + 1}.</b> ${esc(ex.name)}${ex.promoted ? ' <span class="badge">블록 기준(대체)</span>' : ''}</span><span class="muted">${r.sets}×${ex.repRange[0]}–${ex.repRange[1]}</span></div>
         <div class="muted">${line} · ${esc(r.reason)}</div>${r.flags.includes('redFlag') ? '<div class="bad-line">⚠ 증량 중지 · 진료 먼저</div>' : ''}</div>`;
     }).join('');
@@ -1545,7 +1545,7 @@ const changes = {
     for (const en of s?.entries || []) {
       if (en.exerciseId !== el.dataset.id || en.sets.some((x) => x.done)) continue;
       en.rec = E.recommend(view(en), ctxFor(s.date, s.phase));
-      for (const set of en.sets) if (!set.touched && en.rec.weight != null) set.weight = en.rec.weight;
+      en.sets.forEach((set, i) => { if (!set.touched && en.rec.weight != null) set.weight = en.rec.setWeights?.[i] ?? en.rec.weight; });
     }
     toast(`증량 단위 +${fmt(item.increment)}${item.unit}`);
     commit();

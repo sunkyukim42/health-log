@@ -230,7 +230,7 @@ export const cases = [
       t.includes(a.reason, '27회', 'reason mentions 27');
       const b = E.recommend(ex, ctx([S('2027-01-02', 'overload', [En(ex.id, 'lb', [[10, 27, 2], [10, 27, 2]])], { day: 'sat' })]));
       t.eq(b.weight, 15, '27/27 increase');
-      t.eq(b.targetReps, [15, 15], 'target lo');
+      t.eq([b.setWeights, b.targetReps], [[15, 10], [15, 27]], '+50%라 첫 세트만 15lb');
     },
   },
   {
@@ -438,6 +438,26 @@ export const cases = [
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), '한쪽', 'one-arm guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-bulgarian')), '한쪽 다리', 'bulgarian guide');
       t.ok(E.isPerSideReps(E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-one-arm-lat')), 'one-arm /측');
+    },
+  },
+  {
+    id: '29e', name: '나눠서 올리기: 큰 증량은 한 세트씩 옮기고, 하단 미만이면 같은 배분 반복',
+    run(E, t) {
+      const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-pec-deck');
+      const R = (sets, extra) => E.recommend(ex, { phase: 'overload', painLogs: [], date: '2027-01-15', sessions: [S('2027-01-08', 'overload', [En(ex.id, 'lb', sets, extra)], { day: 'thu' })] });
+      const sl = { rec: { flags: ['stepLoad'] } };
+      const a = R([[30, 17, 2], [30, 17, 2], [30, 17, 2]]);
+      t.eq([a.setWeights, a.targetReps], [[35, 30, 30], [10, 17, 17]], '30→35 (+17%): 첫 세트만');
+      t.includes(E.recWeightLabel(a, 'lb'), '35lb×1세트 + 30lb×2세트', 'label');
+      const b = R([[35, 11, 2], [30, 17, 2], [30, 16, 2]], sl);
+      t.eq([b.setWeights, b.targetReps], [[35, 35, 30], [11, 10, 16]], '35×11 성공 → 앞 2세트');
+      const c = R([[35, 9, 2], [30, 17, 2], [30, 17, 2]], sl);
+      t.eq([c.setWeights, c.flags.includes('hold')], [[35, 30, 30], true], '35×9 → 같은 배분');
+      const d = R([[35, 12, 2], [35, 10, 2], [30, 17, 2]], sl);
+      t.eq([d.setWeights, d.weight, d.targetReps], [undefined, 35, [12, 10, 10]], '마지막 → 전부 35');
+      const p = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-chest-press');
+      const small = E.recommend(p, { phase: 'overload', painLogs: [], date: '2027-01-15', sessions: [S('2027-01-08', 'overload', [En(p.id, 'lb', [[100, 12, 2], [100, 12, 2], [100, 12, 2]])], { day: 'thu' })] });
+      t.eq([small.weight, small.setWeights], [105, undefined], '+5%는 전 세트 같이');
     },
   },
   {
