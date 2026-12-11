@@ -452,6 +452,23 @@ export const cases = [
     },
   },
   {
+    id: '29b', name: '공백 복귀: 2주 → 유지, 3주 → 90%, 5주 → 80% · 주차 미루기는 이후 날짜만',
+    run(E, t) {
+      const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith');
+      const sessions = [S('2026-12-28', 'overload', [En(ex.id, 'kg', reps3(70, 10, 10, 10))])];
+      const rec = (date) => E.recommend(ex, { phase: 'overload', sessions, painLogs: [], date });
+      t.eq(rec('2027-01-04').weight, 72.5, '7일 → 정상 증량');
+      const a = rec('2027-01-11');
+      t.eq([a.weight, a.flags.includes('returnHold')], [70, true], '14일 → 유지');
+      const b = rec('2027-01-18');
+      t.eq([b.weight, b.flags.includes('returnReduce')], [62.5, true], '21일 → 90%');
+      t.eq(rec('2027-02-01').weight, 55, '35일 → 80%');
+      const st = { ...E.DEFAULT_SETTINGS, weekShifts: [{ from: '2027-01-11', weeks: -2 }] };
+      t.eq(E.blockInfo('2027-01-04', st).week, 4, '미루기 전 날짜는 그대로');
+      t.eq(E.blockInfo('2027-01-11', st).week, 3, '미룬 주부터 -2주');
+    },
+  },
+  {
     id: '30', name: '세션 요약: PR · 진전 · 하락 · 첫 기록',
     run(E, t) {
       const r = E.DEFAULT_ROUTINE;

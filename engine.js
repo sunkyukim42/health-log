@@ -5,6 +5,9 @@ export const ROUTINE_VERSION = 'v4';
 export const PAIN_WINDOW_DAYS = 7;
 export const RED_FLAG_WINDOW_DAYS = 14;
 export const BIG_JUMP_RATIO = 0.10;
+export const RETURN_HOLD_DAYS = 14;
+export const RETURN_REDUCE_DAYS = 21;
+export const RETURN_DEEP_DAYS = 35;
 export const LB_PER_KG = 2.20462;
 
 /* ---------------- dates (always local time, never toISOString) ---------------- */
@@ -51,7 +54,8 @@ export function blockInfo(date, settings) {
   const pre = { pre: true, block: 0, week: 0, phase: 'pre', weekStart: weekStartOf(date), examMode: null };
   const days = dayDiff(settings.blockStartDate, date);
   if (days < 0) return pre;
-  const idx = Math.floor(days / 7) + (settings.weekOffset || 0);
+  const shift = (settings.weekShifts || []).reduce((t, s) => t + (dayDiff(s.from, date) >= 0 ? s.weeks : 0), 0);
+  const idx = Math.floor(days / 7) + (settings.weekOffset || 0) + shift;
   if (idx < 0) return pre;
   const block = Math.floor(idx / 8) + 1;
   const week = (idx % 8) + 1;
@@ -238,6 +242,7 @@ export const DEFAULT_SETTINGS = {
   weekOffset: 0,
   injuryFreeBlocks: 0,
   examWeeks: [],
+  weekShifts: [],
   skippedDeloads: [],
   blockOverrides: {},
   rest: {
@@ -458,6 +463,13 @@ function weakestPlusOne(reps, planned, cap, fill) {
   return { target: t, idx };
 }
 
+function daysSinceTrained(ex, sessions, date) {
+  const ids = [ex.id, ex.originalId].filter(Boolean);
+  const hit = (e) => doneSets(e).length && (ids.includes(e.exerciseId) || ids.includes(e.substitutedFor));
+  const s = sortedSessions(sessions).find((x) => isCountable(x) && dayDiff(x.date, date) >= 0 && (x.entries || []).some(hit));
+  return s ? dayDiff(s.date, date) : 0;
+}
+
 export function recommend(ex, ctx) {
   const { phase, sessions = [], painLogs = [], date } = ctx;
   const [lo, hi] = ex.repRange;
@@ -530,6 +542,26 @@ export function recommend(ex, ctx) {
       targetReps: Array.from({ length: planned }, (_, i) => Math.min(hi, last.reps[i] ?? lo)),
       flags: ['pain', 'noIncrease'],
       reason: `최근 ${PAIN_WINDOW_DAYS}일 통증 기록 → 무게 유지, 통증 없을 때만 진행`,
+    });
+  }
+
+  // Each exercise is trained weekly, so a 14+ day gap means at least one missed week.
+  // Days where the original or a substitute was done count as trained.
+  const gap = daysSinceTrained(ex, sessions, date);
+  if (gap >= RETURN_HOLD_DAYS) {
+    const holdReps = Array.from({ length: planned }, (_, i) => Math.min(hi, last.reps[i] ?? lo));
+    if (ex.category === 'bodyweight' || gap < RETURN_REDUCE_DAYS) {
+      return out({
+        weight: last.weight, level: last.level, targetReps: holdReps, flags: ['returnHold'],
+        reason: `${gap}일 만에 복귀: 마지막 무게 그대로, 이번엔 증량 없음`,
+      });
+    }
+    const base = ex.baseWeight || 0;
+    const ratio = gap >= RETURN_DEEP_DAYS ? 0.8 : 0.9;
+    return out({
+      weight: Math.max(0, roundDown((last.weight + base) * ratio - base, inc)),
+      targetReps: Array(planned).fill(Math.max(lo, hi - 2)), flags: ['returnReduce'],
+      reason: `${gap}일 공백: 마지막 무게 ${fmtW(last.weight)}${u}의 약 ${Math.round(ratio * 100)}%로 복귀, 다음 세션부터 정상 진행`,
     });
   }
 

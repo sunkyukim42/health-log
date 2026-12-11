@@ -455,6 +455,17 @@ function reminders() {
   const backupDue = lb ? Date.now() - lb > 7 * 86400000 : firstUse && Date.now() - firstUse > 7 * 86400000;
   if (backupDue) out.push(`<div class="banner warn">마지막 백업 후 7일이 지났어요${lb ? ` (${E.localDate(new Date(lb))})` : ''}.<div class="row"><button class="sm" data-a="backupJson">JSON 백업</button></div></div>`);
   const info = E.blockInfo(d, S.settings);
+  const lastDone = E.sortedSessions(S.sessions).find((s) => s.status === 'done' && s.phase !== 'pre');
+  const gap = lastDone ? E.dayDiff(lastDone.date, d) : 0;
+  if (!info.pre && gap >= 8 && !S.sessions.some((s) => s.date === d)) {
+    out.push(gap < E.RETURN_HOLD_DAYS
+      ? `<div class="banner info">${gap}일 만의 운동: 평소 루틴 그대로. 컨디션이 떨어지면 증량은 다음 주로</div>`
+      : `<div class="banner warn"><b>${gap}일 공백 후 복귀</b><br>추천이 자동으로 마지막 무게 유지(2주 미만 공백) 또는 약 90%(2주 이상)로 낮춰요. 첫 주는 RIR 3 정도로.
+        놓친 과부하 주를 다시 하려면 이번 주부터 블록 주차를 미루세요 (지금 B${info.block} W${info.week}).
+        ${S.settings.weekShifts.some((s) => s.from === info.weekStart)
+          ? '<div class="muted">이번 주부터 미룸 적용됨 (설정에서 취소)</div>'
+          : '<div class="row"><button class="sm" data-a="shiftWeek" data-d="-1">이번 주부터 1주 미루기</button><button class="sm" data-a="shiftWeek" data-d="-2">2주 미루기</button></div>'}</div>`);
+  }
   const lastTape = [...S.body.tape].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   if (!info.pre && (!lastTape || E.dayDiff(lastTape.date, d) >= 14)) out.push(`<div class="banner info">줄자 측정 시기 (2주마다): 어깨 · 허리 · 팔 · 허벅지 · 종아리 <div class="row"><button class="sm" data-a="tab" data-tab="body">측정 입력</button></div></div>`);
   const lastPhoto = [...S.body.photos].sort().reverse()[0];
@@ -868,6 +879,7 @@ function renderSettings() {
     <div class="field"><label>블록 1 · 1주차 시작일 (월요일)</label><input type="date" data-c="blockStart" value="${st.blockStartDate}"></div>
     <div class="row between" style="margin-top:8px"><span>주차 보정 ${st.weekOffset >= 0 ? '+' : ''}${st.weekOffset} → ${info.pre ? '블록 전' : `B${info.block} W${info.week}`}</span><span class="row"><button class="sm" data-a="weekOffset" data-d="-1">−1주</button><button class="sm" data-a="weekOffset" data-d="1">+1주</button></span></div>
     <div class="row between" style="margin-top:8px"><span>부상 없이 끝낸 블록 수: <b>${st.injuryFreeBlocks}</b></span><span class="row"><button class="sm" data-a="injuryFree" data-d="-1">−</button><button class="sm" data-a="injuryFree" data-d="1">+</button></span></div>
+    <div class="muted">주차 미루기 (공백 후): ${(st.weekShifts || []).map((s) => `${s.from}부터 ${s.weeks}주 <button class="sm ghost" data-a="delShift" data-f="${s.from}">✕</button>`).join(' · ') || '없음'}</div>
     <div class="muted">시험 주간: ${st.examWeeks.map((e) => `${e.weekStart} ${e.mode === 'deload' ? '디로드' : '토 생략'} <button class="sm ghost" data-a="delExam" data-w="${e.weekStart}">✕</button>`).join(' · ') || '없음'} (대시보드에서 이번 주 설정)</div>
   </div>
   <div class="card"><h2>휴식 타이머 (초, 범위의 중간값으로 시작)</h2>
@@ -1363,6 +1375,27 @@ const actions = {
     commit();
   },
   weekOffset(el) { S.settings.weekOffset += +el.dataset.d; E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
+  shiftWeek(el) {
+    const from = E.weekStartOf(today());
+    const shifts = S.settings.weekShifts;
+    const cur = shifts.find((s) => s.from === from);
+    const n = +el.dataset.d;
+    if (cur) cur.weeks += n; else shifts.push({ from, weeks: n });
+    if (E.blockInfo(today(), S.settings).pre) {
+      if (cur) cur.weeks -= n; else shifts.pop();
+      return toast('블록 시작 전으로는 미룰 수 없어요');
+    }
+    S.settings.weekShifts = shifts.filter((s) => s.weeks !== 0);
+    E.recomputeSessionBlocks(S.sessions, S.settings);
+    const info = E.blockInfo(today(), S.settings);
+    toast(`이번 주: B${info.block} W${info.week} ${E.PHASE_LABEL[info.phase]}`);
+    commit();
+  },
+  delShift(el) {
+    S.settings.weekShifts = S.settings.weekShifts.filter((s) => s.from !== el.dataset.f);
+    E.recomputeSessionBlocks(S.sessions, S.settings);
+    commit();
+  },
   injuryFree(el) { S.settings.injuryFreeBlocks = Math.max(0, S.settings.injuryFreeBlocks + +el.dataset.d); commit(); },
   delExam(el) { S.settings.examWeeks = S.settings.examWeeks.filter((e) => e.weekStart !== el.dataset.w); E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
   testBeep() { unlockAudio(); setTimeout(beep, 50); },
