@@ -221,7 +221,7 @@ function toast(msg, ms = 2200) {
 function phaseBadge(info) {
   if (info.pre) return '<span class="badge pre">블록 전 (시험 기록)</span>';
   const cls = info.phase === 'deload' ? 'deload' : '';
-  const exam = info.examMode === 'deload' ? ' · 시험 주간' : info.examMode === 'skipSat' ? ' · 시험 주간(토 생략)' : '';
+  const exam = info.examMode === 'deload' ? ' · 바쁜 바퀴' : info.examMode === 'skipSat' ? ' · Aesthetics 생략' : '';
   return `<span class="badge ${cls}">B${info.block} · W${info.week} · ${E.PHASE_LABEL[info.phase]}${info.deloadSkipped ? ' (디로드 생략)' : ''}${exam}</span>`;
 }
 
@@ -293,10 +293,13 @@ function makeEntry(ex, ctx, mode) {
   };
 }
 
+const rotNow = (d = today()) => E.rotationState(S.sessions, S.settings, d);
+const dayTitle = (k) => esc(S.routine.days[k].title);
+
 function startSession(day) {
   if (activeSession()) return toast('진행 중인 세션이 있어요');
   const date = today();
-  const info = E.blockInfo(date, S.settings);
+  const info = rotNow(date);
   const plan = E.sessionPlan(S.routine, day, S.settings, info.block);
   if (!plan.length) return toast('이 요일에는 종목이 없어요');
   const ctx = ctxFor(date, info.phase);
@@ -454,38 +457,36 @@ function reminders() {
   const firstUse = S.sessions.length ? S.sessions.reduce((m, s) => Math.min(m, s.startedAt || Date.now()), Date.now()) : null;
   const backupDue = lb ? Date.now() - lb > 7 * 86400000 : firstUse && Date.now() - firstUse > 7 * 86400000;
   if (backupDue) out.push(`<div class="banner warn">마지막 백업 후 7일이 지났어요${lb ? ` (${E.localDate(new Date(lb))})` : ''}.<div class="row"><button class="sm" data-a="backupJson">JSON 백업</button></div></div>`);
-  const info = E.blockInfo(d, S.settings);
-  const lastDone = E.sortedSessions(S.sessions).find((s) => s.status === 'done' && s.phase !== 'pre');
-  const gap = lastDone ? E.dayDiff(lastDone.date, d) : 0;
-  if (!info.pre && gap >= 8 && !S.sessions.some((s) => s.date === d)) {
-    out.push(gap < E.RETURN_HOLD_DAYS
-      ? `<div class="banner info">${gap}일 만의 운동: 평소 루틴 그대로. 컨디션이 떨어지면 증량은 다음 주로</div>`
-      : `<div class="banner warn"><b>${gap}일 공백 후 복귀</b><br>추천이 자동으로 마지막 무게 유지(2주 미만 공백) 또는 약 90%(2주 이상)로 낮춰요. 첫 주는 RIR 3 정도로.
-        놓친 과부하 주를 다시 하려면 이번 주부터 블록 주차를 미루세요 (지금 B${info.block} W${info.week}).
-        ${S.settings.weekShifts.some((s) => s.from === info.weekStart)
-          ? '<div class="muted">이번 주부터 미룸 적용됨 (설정에서 취소)</div>'
-          : '<div class="row"><button class="sm" data-a="shiftWeek" data-d="-1">이번 주부터 1주 미루기</button><button class="sm" data-a="shiftWeek" data-d="-2">2주 미루기</button></div>'}</div>`);
+  const info = rotNow(d);
+  const gap = info.gap || 0;
+  if (!info.pre && !info.doneToday && gap >= E.RETURN_HOLD_DAYS && info.next) {
+    const next = dayTitle(info.next);
+    out.push(gap >= E.RESTART_BLOCK_DAYS
+      ? `<div class="banner warn"><b>${gap}일 공백: 블록 1주차부터 다시</b><br>B${info.block} W1 ${E.PHASE_LABEL[info.phase]} · ${next}부터. 추천 무게는 약 80%로 낮춰요. 첫 바퀴는 RIR 3 정도로</div>`
+      : gap >= E.RESTART_ROTATION_DAYS
+        ? `<div class="banner warn"><b>${gap}일 공백: ${next}부터 다시</b><br>${info.restart === 'rotation' ? `하다 만 W${info.week}를 처음부터 반복해요` : `W${info.week} 시작`}. 추천 무게는 약 90%로 낮춰요. 첫 바퀴는 RIR 3 정도로</div>`
+        : `<div class="banner info"><b>${gap}일 공백: 순서대로 ${next}부터 이어서</b><br>이번 바퀴는 증량 없이 마지막 무게 유지</div>`);
   }
   const lastTape = [...S.body.tape].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   if (!info.pre && (!lastTape || E.dayDiff(lastTape.date, d) >= 14)) out.push(`<div class="banner info">줄자 측정 시기 (2주마다): 어깨 · 허리 · 팔 · 허벅지 · 종아리 <div class="row"><button class="sm" data-a="tab" data-tab="body">측정 입력</button></div></div>`);
   const lastPhoto = [...S.body.photos].sort().reverse()[0];
   if (!info.pre && (!lastPhoto || E.dayDiff(lastPhoto, d) >= 21)) out.push(`<div class="banner info">사진 촬영 시기 (2~4주마다, 같은 조명 정면·측면·후면) <div class="row"><button class="sm" data-a="photoDone">오늘 찍음</button></div></div>`);
-  if (!info.pre && info.week === 7 && E.dayKeyOf(d) === 'sun') out.push(`<div class="banner info">7주차 마지막 날: 블록 말 줄자·사진 측정</div>`);
-  if (!info.pre && info.week === 8 && ['sat', 'sun'].includes(E.dayKeyOf(d))) out.push(`<div class="banner info">8주차 끝: 인바디 (아침 공복, 배변 후, 운동 전, 같은 시간대)</div>`);
+  if (!info.pre && info.week === 8 && !info.done.length) out.push(`<div class="banner info">7주차 바퀴 끝: 블록 말 줄자·사진 측정</div>`);
+  if (!info.pre && info.week === 1 && info.block > 1 && !info.done.length && !info.restart) out.push(`<div class="banner info">8주차 바퀴 끝: 인바디 (아침 공복, 배변 후, 운동 전, 같은 시간대)</div>`);
   if (!S.body.weights.some((w) => w.date === d)) out.push(`<div class="banner info row between"><span>오늘 아침 공복 체중</span><span class="row"><input id="quickWeight" type="number" inputmode="decimal" step="0.1" placeholder="kg" style="width:90px"><button class="sm" data-a="quickWeight">저장</button></span></div>`);
   return out.join('');
 }
 
 function renderToday() {
   const d = today();
-  const info = E.blockInfo(d, S.settings);
+  const info = rotNow(d);
   const active = activeSession();
   if (active) return renderSession(active);
   const dk = E.dayKeyOf(d);
-  const wp = info.pre ? null : E.planWeek(S.sessions, d, S.settings);
-  const auto = !ui.pickDay && wp && (wp.missed.length > 0 || wp.shifted);
-  const autoRest = auto && !wp.today;
-  const day = ui.pickDay || (auto ? wp.today || (E.TRAINING_DAYS.includes(dk) ? 'wed' : dk) : dk);
+  const rot = !info.pre;
+  const restSlot = rot && !ui.pickDay && (info.restToday || info.doneToday || !info.next);
+  const suggested = rot ? (restSlot ? 'wed' : info.next) : dk;
+  const day = ui.pickDay || suggested;
   const dayInfo = S.routine.days[day];
   const isRest = !E.TRAINING_DAYS.includes(day);
   const plan = isRest ? [] : E.sessionPlan(S.routine, day, S.settings, info.block);
@@ -495,22 +496,25 @@ function renderToday() {
   let html = `<h1>${d.slice(5).replace('-', '/')} (${E.DAY_LABEL[dk]})</h1>
     <div class="row">${phaseBadge(info)}</div>
     ${reminders()}`;
-  if (doneToday.length) html += `<div class="card"><b>오늘 완료:</b> ${doneToday.map((s) => `${E.DAY_LABEL[s.templateDay]} ${esc(S.routine.days[s.templateDay].title)}`).join(', ')} ✓</div>`;
-  if (wp && (auto || wp.dropped.length) && (wp.missed.length || wp.shifted || wp.dropped.length)) {
-    const steps = wp.plan.filter((p) => p.day).map((p) => `${E.DAY_LABEL[E.dayKeyOf(p.date)]} ${esc(S.routine.days[p.day].title)}`).join(' → ');
-    html += `<div class="card"><b>이번 주 일정 조정</b> <span class="muted">(빠진 세션은 건너뛰지 않고 남은 날로 밀기)</span>
-      <div style="margin-top:4px">${steps || '남은 세션 없음'}</div>
-      ${wp.dropped.length ? `<div class="warn-line">${wp.dropped.map((k) => `${E.DAY_LABEL[k]} ${esc(S.routine.days[k].title)}`).join(', ')}: 같은 부위가 연속되지 않게 넣을 자리가 없어 이번 주 생략. 다음 주 첫 세션은 증량 없이 유지</div>` : ''}
-      <div class="muted small">같은 부위 세션은 하루 이상 띄움 · 일요일엔 다음 날 Upper A와 겹치는 세션 안 넣음</div></div>`;
+  if (doneToday.length) html += `<div class="card"><b>오늘 완료:</b> ${doneToday.map((s) => dayTitle(s.templateDay)).join(', ')} ✓</div>`;
+  if (rot) {
+    const order = E.cycleSessions(info.idx, S.settings).map((k) => `<span class="${info.done.includes(k) ? 'muted' : ''}">${info.done.includes(k) ? '✓ ' : ''}${dayTitle(k)}</span>`).join(' → ');
+    html += `<div class="card"><div class="row between"><b>이번 바퀴 · W${info.week}</b><span class="muted small">요일 무관, 순서대로</span></div>
+      <div style="margin-top:4px">${order}</div>
+      <div class="muted small">Lower A · Aesthetics 다음 날은 휴식 · 계획에 없던 쉬는 날도 휴식으로 침 · 빠지면 그 세션부터 이어서</div></div>`;
   }
-  html += `<div class="card"><div class="row between"><h2>${autoRest ? '휴식 (일정 조정)' : `${E.DAY_LABEL[day]} · ${esc(dayInfo.title)}`}</h2>
-    <select data-c="pickDay" style="width:auto">${E.DAY_KEYS.slice(1).concat('sun').map((k) => `<option value="${k}" ${k === day ? 'selected' : ''}>${E.DAY_LABEL[k]} ${esc(S.routine.days[k].title)}</option>`).join('')}</select></div>
-    <div class="muted">${esc(dayInfo.focus || '')}${day !== dk ? (auto ? ' · 밀린 일정에 맞춘 세션' : ' · 오늘 요일과 다른 세션 (수동 선택)') : ''}</div>`;
+  const pickLabel = (k) => (rot ? '' : `${E.DAY_LABEL[k]} `) + dayTitle(k);
+  const pickKeys = rot ? [...E.ROTATION, 'wed'] : E.DAY_KEYS.slice(1).concat('sun');
+  const restTitle = info.doneToday ? '오늘은 끝 · 휴식' : info.restToday ? '휴식 (순서상 쉬는 날)' : '휴식';
+  html += `<div class="card"><div class="row between"><h2>${restSlot && day === 'wed' ? restTitle : rot ? dayTitle(day) : `${E.DAY_LABEL[day]} · ${dayTitle(day)}`}</h2>
+    <select data-c="pickDay" style="width:auto">${pickKeys.map((k) => `<option value="${k}" ${k === day ? 'selected' : ''}>${pickLabel(k)}</option>`).join('')}</select></div>
+    <div class="muted">${esc(dayInfo.focus || '')}${ui.pickDay && day !== suggested ? (rot ? ' · 순서와 다른 세션 (수동 선택)' : ' · 오늘 요일과 다른 세션 (수동 선택)') : ''}</div>`;
   if (isRest) {
     html += `<p>${esc(dayInfo.cardio || '휴식')} · 걷기 8,000~10,000보 · 가벼운 가동성</p>
       <button class="primary" data-a="cardioOpen">Zone 2 유산소 기록</button>`;
+    if (rot && info.next) html += `<div class="row" style="margin-top:8px"><span class="muted grow">다음 세션: ${dayTitle(info.next)}</span><button class="sm" data-a="pickNext" data-day="${info.next}">지금 하기</button></div>`;
   } else {
-    if (skipSat) html += `<div class="warn-line">이번 주는 시험 주간(토 생략)으로 설정되어 있어요</div>`;
+    if (skipSat) html += `<div class="warn-line">이번 바퀴는 Aesthetics 생략으로 설정되어 있어요 (해도 기록은 남아요)</div>`;
     if (info.phase === 'deload') html += `<div class="warn-line">디로드 주: 세트 절반, 작업 중량 85~90%, RIR 3~4</div>`;
     html += plan.map((ex, i) => {
       const r = E.recommend(ex, ctx);
@@ -606,7 +610,7 @@ function renderSession(session) {
   const cur = nextUndone(session);
   const total = session.entries.reduce((t, e) => t + e.sets.length, 0);
   const done = session.entries.reduce((t, e) => t + e.sets.filter((s) => s.done).length, 0);
-  let html = `<h1>${E.DAY_LABEL[session.templateDay]} · ${esc(S.routine.days[session.templateDay].title)}</h1>
+  let html = `<h1>${esc(S.routine.days[session.templateDay].title)}</h1>
     <div class="row">${phaseBadge(info)}<span class="badge">${mins}분 경과</span><span class="badge">${done}/${total} 세트</span></div>`;
   for (const g of groupEntries(session)) {
     const order = setOrderFor(session, g);
@@ -663,31 +667,31 @@ function lineChart(points, opts = {}) {
 
 function renderDash() {
   const d = today();
-  const info = E.blockInfo(d, S.settings);
+  const info = rotNow(d);
   const ws = E.weekStartOf(d);
-  const weekSessions = S.sessions.filter((s) => s.status === 'done' && s.phase !== 'pre' && E.dayDiff(ws, s.date) >= 0 && E.dayDiff(ws, s.date) < 7);
-  const doneDays = new Set(weekSessions.map((s) => s.templateDay));
-  const trainDays = E.TRAINING_DAYS.filter((k) => !(info.examMode === 'skipSat' && k === 'sat'));
   const cardio = S.cardio.filter((c) => E.dayDiff(ws, c.date) >= 0 && E.dayDiff(ws, c.date) < 7);
-  const exam = S.settings.examWeeks.find((e) => e.weekStart === ws);
   let html = `<h1>대시보드</h1><div class="row">${phaseBadge(info)}<span class="muted">블록 시작 ${S.settings.blockStartDate}</span></div>`;
 
-  html += `<div class="card"><h2>이번 주 (${ws.slice(5)}~)</h2>
-    <div class="days">${['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].map((k) => {
-      const isT = E.TRAINING_DAYS.includes(k);
-      const off = isT && !trainDays.includes(k);
-      const isToday = E.dayKeyOf(d) === k;
-      const ok = doneDays.has(k) || (!isT && cardio.some((c) => E.dayKeyOf(c.date) === k));
-      return `<div class="${ok ? 'ok' : ''} ${isToday ? 'today' : ''} ${off ? 'off' : ''}">${E.DAY_LABEL[k]}<br>${ok ? '✓' : isT ? (off ? '생략' : '·') : '휴'}</div>`;
-    }).join('')}</div>
-    <div class="row" style="margin-top:8px"><span>세션 ${trainDays.filter((k) => doneDays.has(k)).length}/${trainDays.length} · 남은 ${trainDays.filter((k) => !doneDays.has(k)).length}</span><span>· 유산소 ${cardio.length}회 (${cardio.reduce((t, c) => t + c.minutes, 0)}분)</span><button class="sm" data-a="cardioOpen">+ 유산소</button></div>
-    <div class="field"><label>시험 주간 (이번 주)</label><select data-c="examWeek">
-      <option value="">없음</option><option value="deload" ${exam?.mode === 'deload' ? 'selected' : ''}>디로드로 대체</option><option value="skipSat" ${exam?.mode === 'skipSat' ? 'selected' : ''}>토요일 생략</option></select></div>
-  </div>`;
+  const cardioLine = `<span>이번 주 유산소 ${cardio.length}회 (${cardio.reduce((t, c) => t + c.minutes, 0)}분)</span><button class="sm" data-a="cardioOpen">+ 유산소</button>`;
+  if (info.pre) {
+    html += `<div class="card"><h2>블록 시작 전</h2><div class="muted">${S.settings.blockStartDate}부터 로테이션 시작 (Upper A → Lower A → 휴식 → Upper B → Lower B → Aesthetics → 휴식)</div>
+      <div class="row" style="margin-top:8px">${cardioLine}</div></div>`;
+  } else {
+    const need = E.cycleSessions(info.idx, S.settings);
+    const ov = E.overrideMode(S.settings, info.idx) || '';
+    html += `<div class="card"><h2>이번 바퀴 (B${info.block} W${info.week}${info.cycleStart ? ` · ${info.cycleStart.slice(5)}~` : ''})</h2>
+      <div class="days">${need.map((k) => `<div class="${info.done.includes(k) ? 'ok' : ''} ${k === info.next ? 'today' : ''}"><span class="small">${dayTitle(k)}</span><br>${info.done.includes(k) ? '✓' : k === info.next ? '다음' : '·'}</div>`).join('')}</div>
+      <div class="row" style="margin-top:8px"><span>세션 ${info.done.length}/${need.length} · 남은 ${info.upcoming.length}</span></div>
+      <div class="row" style="margin-top:4px">${cardioLine}</div>
+      <div class="field"><label>시험·바쁜 바퀴 (이번 바퀴)</label><select data-c="cycleOverride">
+        <option value="">없음</option><option value="deload" ${ov === 'deload' ? 'selected' : ''}>디로드로 대체</option><option value="skipSat" ${ov === 'skipSat' ? 'selected' : ''}>Aesthetics 생략 (4세션)</option></select></div>
+    </div>`;
+  }
 
-  const done = E.weeklySets(S.routine, S.sessions, ws);
+  const cycleSpan = info.cycleStart ? E.dayDiff(info.cycleStart, d) + 1 : 0;
+  const done = cycleSpan ? E.weeklySets(S.routine, S.sessions, info.cycleStart, cycleSpan) : E.weeklySets(S.routine, S.sessions, ws);
   const tg = E.weeklyTargets(S.routine);
-  html += `<div class="card"><h2>부위별 주간 세트</h2>${E.MUSCLE_ORDER.map((m) => {
+  html += `<div class="card"><h2>부위별 세트 (${cycleSpan ? '이번 바퀴' : '이번 주'})</h2>${E.MUSCLE_ORDER.map((m) => {
     const p = tg[m] ? Math.min(100, (done[m] / tg[m]) * 100) : 0;
     return `<div class="bar-row"><span>${E.MUSCLE_LABEL[m]}</span><div class="bar-bg"><div class="bar-fg ${p >= 100 ? 'full' : ''}" style="width:${p}%"></div></div><span class="muted">${done[m]}/${tg[m]}</span></div>`;
   }).join('')}<div class="muted">합계 ${Object.values(done).reduce((a, b) => a + b, 0)}/${Object.values(tg).reduce((a, b) => a + b, 0)} (루틴 파일 기준 104)</div></div>`;
@@ -695,14 +699,14 @@ function renderDash() {
   const flags = E.diagnose(S.routine, S.sessions, { date: d, body: S.body });
   html += `<div class="card"><h2>정체 진단</h2>${flags.length ? flags.map((f) => `<div class="list-item"><span class="badge">${{ case1: '경우 1', case2: '경우 2', case3: '경우 3', sitA: '상황', sitB: '상황', sitC: '상황', stall: '정체' }[f.type]}</span> ${esc(f.message)}
     ${f.type === 'sitA' ? '<div class="row" style="margin-top:6px"><button class="sm" data-a="applySitA">레터럴을 펙덱 앞으로</button></div>' : ''}
-    ${f.type === 'sitC' ? '<div class="row" style="margin-top:6px"><button class="sm" data-a="applySitC">금요일 RDL을 첫 종목으로</button></div>' : ''}</div>`).join('') : '<div class="muted">플래그 없음 (과부하 주차 기록 4회 이상부터 판단)</div>'}</div>`;
+    ${f.type === 'sitC' ? '<div class="row" style="margin-top:6px"><button class="sm" data-a="applySitC">Lower B RDL을 첫 종목으로</button></div>' : ''}</div>`).join('') : '<div class="muted">플래그 없음 (과부하 주차 기록 4회 이상부터 판단)</div>'}</div>`;
 
   html += `<div class="card"><div class="row between"><h2>기준 종목 추세</h2><div class="seg"><button class="sm ${ui.chartMode === 'e1rm' ? 'on' : ''}" data-a="chartMode" data-m="e1rm">추정 1RM</button><button class="sm ${ui.chartMode === 'vol' ? 'on' : ''}" data-a="chartMode" data-m="vol">볼륨</button></div></div>`;
   for (const ex of S.routine.exercises.filter((e) => e.benchmark)) {
     const pts = E.getHistory(ex.id, ex.unit, S.sessions).reverse().map((h) => ({
       date: h.session.date, y: ui.chartMode === 'e1rm' ? E.entryBestE1rm(h.entry) || 0 : E.entryVolume(h.entry), hollow: h.session.phase === 'deload',
     }));
-    html += `<h3>${E.DAY_LABEL[ex.day]} ${esc(ex.name)} (${ex.unit})</h3>${lineChart(pts)}`;
+    html += `<h3>${dayTitle(ex.day)} · ${esc(ex.name)} (${ex.unit})</h3>${lineChart(pts)}`;
   }
   html += `<div class="muted">빈 원 = 디로드 주 (비교 제외)</div></div>`;
 
@@ -816,7 +820,7 @@ function renderHistory() {
     const sets = s.entries.reduce((t, e) => t + E.doneSets(e).length, 0);
     const mins = s.endedAt ? Math.round((s.endedAt - s.startedAt) / 60000) : null;
     html += `<div class="list-item"><div class="row between" data-a="histToggle" data-id="${s.id}" style="cursor:pointer">
-      <span><b>${s.date.slice(5)}</b> ${E.DAY_LABEL[s.templateDay]} ${esc(S.routine.days[s.templateDay].title)}</span>
+      <span><b>${s.date.slice(5)}</b> (${E.DAY_LABEL[E.dayKeyOf(s.date)]}) ${esc(S.routine.days[s.templateDay].title)}</span>
       <span>${s.status === 'abandoned' ? '<span class="badge">버림</span>' : s.phase === 'pre' ? '<span class="badge pre">블록 전</span>' : `<span class="badge ${s.phase === 'deload' ? 'deload' : ''}">B${s.block} W${s.week}</span>`} <span class="muted">${sets}세트${mins ? ` · ${mins}분` : ''}</span></span></div>`;
     if (open) {
       s.entries.forEach((e, ei) => {
@@ -881,16 +885,16 @@ async function copyText(text) {
 function renderSettings() {
   const st = S.settings;
   const d = today();
-  const info = E.blockInfo(d, st);
+  const info = rotNow(d);
   const preCount = S.sessions.filter((s) => s.phase === 'pre').length;
   const dayList = E.dayExercises(S.routine, ui.editDay);
   let html = `<h1>설정</h1>
   <div class="card"><h2>블록</h2>
     <div class="field"><label>블록 1 · 1주차 시작일 (월요일)</label><input type="date" data-c="blockStart" value="${st.blockStartDate}"></div>
-    <div class="row between" style="margin-top:8px"><span>주차 보정 ${st.weekOffset >= 0 ? '+' : ''}${st.weekOffset} → ${info.pre ? '블록 전' : `B${info.block} W${info.week}`}</span><span class="row"><button class="sm" data-a="weekOffset" data-d="-1">−1주</button><button class="sm" data-a="weekOffset" data-d="1">+1주</button></span></div>
+    <div class="row between" style="margin-top:8px"><span>바퀴(주차) 보정 ${st.weekOffset >= 0 ? '+' : ''}${st.weekOffset} → ${info.pre ? '블록 전' : `B${info.block} W${info.week}`}</span><span class="row"><button class="sm" data-a="weekOffset" data-d="-1">−1</button><button class="sm" data-a="weekOffset" data-d="1">+1</button></span></div>
+    <div class="muted small">일정은 요일 고정이 아니라 순서대로 반복 (한 바퀴 = 블록 1주). 8~13일 공백은 이어서·증량 없음, 14일+는 Upper A부터 약 90%·같은 주차 반복, 28일+는 블록 1주차부터 약 80%</div>
     <div class="row between" style="margin-top:8px"><span>부상 없이 끝낸 블록 수: <b>${st.injuryFreeBlocks}</b></span><span class="row"><button class="sm" data-a="injuryFree" data-d="-1">−</button><button class="sm" data-a="injuryFree" data-d="1">+</button></span></div>
-    <div class="muted">주차 미루기 (공백 후): ${(st.weekShifts || []).map((s) => `${s.from}부터 ${s.weeks}주 <button class="sm ghost" data-a="delShift" data-f="${s.from}">✕</button>`).join(' · ') || '없음'}</div>
-    <div class="muted">시험 주간: ${st.examWeeks.map((e) => `${e.weekStart} ${e.mode === 'deload' ? '디로드' : '토 생략'} <button class="sm ghost" data-a="delExam" data-w="${e.weekStart}">✕</button>`).join(' · ') || '없음'} (대시보드에서 이번 주 설정)</div>
+    <div class="muted">시험·바쁜 바퀴: ${Object.entries(st.cycleOverrides || {}).map(([i, o]) => `${o.block ? `B${o.block} W${o.week}` : `${+i + 1}번째 바퀴`} ${E.overrideMode(st, i) === 'deload' ? '디로드' : 'Aesthetics 생략'} <button class="sm ghost" data-a="delOverride" data-i="${i}">✕</button>`).join(' · ') || '없음'} (대시보드에서 이번 바퀴 설정)</div>
   </div>
   <div class="card"><h2>휴식 타이머 (초, 범위의 중간값으로 시작)</h2>
     <div class="muted small">한쪽씩: 좌우 사이에는 쉬지 않고(불가리안은 숨차면 30~60초), 양쪽 끝난 뒤 타이머 시작</div>
@@ -901,7 +905,7 @@ function renderSettings() {
     <div class="muted">iPhone Safari는 진동을 지원하지 않고, 화면이 꺼지면 소리가 나지 않아요. 남은 시간은 항상 정확합니다.</div>
   </div>
   <div class="card"><h2>루틴 편집</h2>
-    <div class="seg">${E.TRAINING_DAYS.map((k) => `<button class="sm ${ui.editDay === k ? 'on' : ''}" data-a="editDay" data-d="${k}">${E.DAY_LABEL[k]}</button>`).join('')}</div>
+    <div class="seg">${E.TRAINING_DAYS.map((k) => `<button class="sm ${ui.editDay === k ? 'on' : ''}" data-a="editDay" data-d="${k}">${dayTitle(k)}</button>`).join('')}</div>
     ${dayList.map((e, i) => `<div class="list-item row between"><span class="grow small"><b>${i + 1}.</b> ${esc(e.name)}<br><span class="muted">${e.sets}×${e.repRange[0]}–${e.repRange[1]} · ${e.unit} · +${e.increment}${e.strictProgression ? ' · 엄격' : ''}${e.partialsAllowed ? ' · 부분' : ''}${e.supersetGroup ? ' · SS' : ''}</span></span>
       <span class="row"><button class="sm" data-a="moveEx" data-id="${e.id}" data-d="-1" ${i === 0 ? 'disabled' : ''}>↑</button><button class="sm" data-a="moveEx" data-id="${e.id}" data-d="1" ${i === dayList.length - 1 ? 'disabled' : ''}>↓</button><button class="sm" data-a="editEx" data-id="${e.id}">편집</button></span></div>`).join('')}
     <div class="row" style="margin-top:8px"><button class="sm" data-a="editEx" data-id="">+ 종목 추가</button><button class="sm ghost" data-a="resetRoutine">루틴 v4 기본값으로</button></div>
@@ -945,7 +949,7 @@ function renderModal() {
     const p = m.pain;
     const exOptions = m.type === 'finish'
       ? activeSession().entries.map((e) => ({ id: e.exerciseId, name: view(e)?.name }))
-      : S.routine.exercises.map((e) => ({ id: e.id, name: `${E.DAY_LABEL[e.day]} ${e.name}` }));
+      : S.routine.exercises.map((e) => ({ id: e.id, name: `${S.routine.days[e.day].title} · ${e.name}` }));
     const painForm = `<div class="grid2 field">
         <div><label>부위</label><select data-c="mPain" data-k="area">${Object.entries(E.PAIN_AREAS).map(([k, l]) => `<option value="${k}" ${p.area === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
         <div><label>종목 (선택)</label><select data-c="mPain" data-k="exerciseId"><option value="">부위만</option>${exOptions.map((o) => `<option value="${esc(o.id)}" ${p.exerciseId === o.id ? 'selected' : ''}>${esc(o.name)}</option>`).join('')}</select></div></div>
@@ -987,7 +991,7 @@ function renderModal() {
       <div class="row" style="margin-top:12px"><button class="primary grow" data-a="cardioSave">저장</button><button data-a="closeModal">취소</button></div>`;
   } else if (m.type === 'resume') {
     const s = activeSession();
-    h = `<h2>진행 중이던 세션</h2><p>${s.date} ${E.DAY_LABEL[s.templateDay]} 세션이 시작된 지 12시간이 넘었어요.</p>
+    h = `<h2>진행 중이던 세션</h2><p>${s.date} ${esc(S.routine.days[s.templateDay].title)} 세션이 시작된 지 12시간이 넘었어요.</p>
       <div class="row"><button class="primary grow" data-a="resumeFinish">완료 처리</button><button class="danger grow" data-a="resumeDrop">버리기</button></div>
       <button class="ghost" style="width:100%;margin-top:8px" data-a="closeModal">계속하기</button>`;
   } else if (m.type === 'exEdit') {
@@ -996,7 +1000,7 @@ function renderModal() {
     h = `<h2>${m.isNew ? '종목 추가' : '종목 편집'}</h2>
       <div class="field"><label>이름</label><input id="eName" value="${esc(e.name)}"></div>
       <div class="grid3 field">
-        <div><label>요일</label><select id="eDay">${E.TRAINING_DAYS.map((k) => `<option value="${k}" ${e.day === k ? 'selected' : ''}>${E.DAY_LABEL[k]}</option>`).join('')}</select></div>
+        <div><label>세션</label><select id="eDay">${E.TRAINING_DAYS.map((k) => `<option value="${k}" ${e.day === k ? 'selected' : ''}>${dayTitle(k)}</option>`).join('')}</select></div>
         <div><label>세트</label><input id="eSets" type="number" value="${e.sets}"></div>
         <div><label>단위</label><select id="eUnit"><option ${e.unit === 'lb' ? 'selected' : ''}>lb</option><option ${e.unit === 'kg' ? 'selected' : ''}>kg</option></select></div>
         <div><label>반복 하단</label><input id="eLo" type="number" value="${e.repRange[0]}"></div>
@@ -1337,11 +1341,11 @@ const actions = {
     if (!rdl) return;
     rdl.order = 0;
     normalizeOrder('fri');
-    toast('금요일: RDL을 첫 종목으로 옮겼어요');
+    toast('Lower B: RDL을 첫 종목으로 옮겼어요');
     commit();
   },
   skipDeload() {
-    const b = E.blockInfo(today(), S.settings).block;
+    const b = rotNow().block;
     const arr = S.settings.skippedDeloads;
     S.settings.skippedDeloads = arr.includes(b) ? arr.filter((x) => x !== b) : [...arr, b];
     E.recomputeSessionBlocks(S.sessions, S.settings);
@@ -1385,29 +1389,9 @@ const actions = {
     commit();
   },
   weekOffset(el) { S.settings.weekOffset += +el.dataset.d; E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
-  shiftWeek(el) {
-    const from = E.weekStartOf(today());
-    const shifts = S.settings.weekShifts;
-    const cur = shifts.find((s) => s.from === from);
-    const n = +el.dataset.d;
-    if (cur) cur.weeks += n; else shifts.push({ from, weeks: n });
-    if (E.blockInfo(today(), S.settings).pre) {
-      if (cur) cur.weeks -= n; else shifts.pop();
-      return toast('블록 시작 전으로는 미룰 수 없어요');
-    }
-    S.settings.weekShifts = shifts.filter((s) => s.weeks !== 0);
-    E.recomputeSessionBlocks(S.sessions, S.settings);
-    const info = E.blockInfo(today(), S.settings);
-    toast(`이번 주: B${info.block} W${info.week} ${E.PHASE_LABEL[info.phase]}`);
-    commit();
-  },
-  delShift(el) {
-    S.settings.weekShifts = S.settings.weekShifts.filter((s) => s.from !== el.dataset.f);
-    E.recomputeSessionBlocks(S.sessions, S.settings);
-    commit();
-  },
+  pickNext(el) { ui.pickDay = el.dataset.day; render(); },
   injuryFree(el) { S.settings.injuryFreeBlocks = Math.max(0, S.settings.injuryFreeBlocks + +el.dataset.d); commit(); },
-  delExam(el) { S.settings.examWeeks = S.settings.examWeeks.filter((e) => e.weekStart !== el.dataset.w); E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
+  delOverride(el) { delete S.settings.cycleOverrides[el.dataset.i]; E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
   testBeep() { unlockAudio(); setTimeout(beep, 50); },
   editDay(el) { ui.editDay = el.dataset.d; render(); },
   moveEx(el) {
@@ -1537,10 +1521,10 @@ const changes = {
     commit();
   },
   pickDay(el) { ui.pickDay = el.value; render(); },
-  examWeek(el) {
-    const ws = E.weekStartOf(today());
-    S.settings.examWeeks = S.settings.examWeeks.filter((e) => e.weekStart !== ws);
-    if (el.value) S.settings.examWeeks.push({ weekStart: ws, mode: el.value });
+  cycleOverride(el) {
+    const r = rotNow();
+    if (el.value) S.settings.cycleOverrides[r.idx] = { mode: el.value, block: r.block, week: r.week };
+    else delete S.settings.cycleOverrides[r.idx];
     E.recomputeSessionBlocks(S.sessions, S.settings);
     commit();
   },

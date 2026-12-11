@@ -5,9 +5,10 @@ export const ROUTINE_VERSION = 'v4';
 export const PAIN_WINDOW_DAYS = 7;
 export const RED_FLAG_WINDOW_DAYS = 14;
 export const BIG_JUMP_RATIO = 0.10;
-export const RETURN_HOLD_DAYS = 14;
-export const RETURN_REDUCE_DAYS = 21;
-export const RETURN_DEEP_DAYS = 35;
+// Longest workout-free stretch: 8+ days hold, 14+ about 90%, 28+ about 80%.
+export const RETURN_HOLD_DAYS = 8;
+export const RETURN_REDUCE_DAYS = 14;
+export const RETURN_DEEP_DAYS = 28;
 export const LB_PER_KG = 2.20462;
 
 /* ---------------- dates (always local time, never toISOString) ---------------- */
@@ -54,8 +55,7 @@ export function blockInfo(date, settings) {
   const pre = { pre: true, block: 0, week: 0, phase: 'pre', weekStart: weekStartOf(date), examMode: null };
   const days = dayDiff(settings.blockStartDate, date);
   if (days < 0) return pre;
-  const shift = (settings.weekShifts || []).reduce((t, s) => t + (dayDiff(s.from, date) >= 0 ? s.weeks : 0), 0);
-  const idx = Math.floor(days / 7) + (settings.weekOffset || 0) + shift;
+  const idx = Math.floor(days / 7) + (settings.weekOffset || 0);
   if (idx < 0) return pre;
   const block = Math.floor(idx / 8) + 1;
   const week = (idx % 8) + 1;
@@ -72,69 +72,103 @@ export function blockInfo(date, settings) {
   return { pre: false, block, week, phase, weekStart, examMode, deloadSkipped };
 }
 
-/* ---------------- rolling week plan ---------------- */
+/* ---------------- rotation ---------------- */
 
-// Sessions sharing muscles that should not land on consecutive days.
-export const SESSION_CONFLICTS = { mon: ['thu', 'sat'], tue: ['fri'], thu: ['mon', 'sat'], fri: ['tue'], sat: ['mon', 'thu'] };
-const SESSION_PRIORITY = { mon: 2, tue: 2, thu: 2, fri: 2, sat: 1 };
-const conflicts = (a, b) => !!a && !!b && (a === b || (SESSION_CONFLICTS[a] || []).includes(b));
+// Sessions repeat in this order regardless of weekday; a full pass is one block week.
+export const ROTATION = TRAINING_DAYS;
+// A rest day is planned after these; any unplanned day off counts as that rest.
+export const REST_AFTER = ['tue', 'sat'];
+export const RESTART_ROTATION_DAYS = 14;
+export const RESTART_BLOCK_DAYS = 28;
 
-// Fits this week's remaining sessions into the remaining days instead of skipping missed ones.
-// Returns today's session (or null = rest), the day-by-day plan, and sessions that no longer fit.
-export function planWeek(sessions, date, settings) {
-  const ws = weekStartOf(date);
-  const inWeek = (s) => s.status === 'done' && dayDiff(ws, s.date) >= 0 && dayDiff(s.date, date) >= 0;
-  const done = new Set(sessions.filter(inWeek).map((s) => s.templateDay));
-  const doneToday = sessions.some((s) => s.status === 'done' && s.date === date);
-  const exam = (settings?.examWeeks || []).find((e) => e.weekStart === ws);
-  const wanted = TRAINING_DAYS.filter((k) => !done.has(k) && !(k === 'sat' && exam?.mode === 'skipSat'));
-  const startOffset = doneToday ? 1 : 0;
-  const days = [];
-  for (let d = addDays(date, startOffset); dayDiff(d, addDays(ws, 6)) >= 0; d = addDays(d, 1)) days.push(d);
-  const trainedOn = (d) => sortedSessions(sessions).find((s) => s.status === 'done' && s.date === d)?.templateDay || null;
-  const before = trainedOn(addDays(days[0] || date, -1));
+// `n` counts cycles and never goes back, so overrides stay attached to the cycle they were set on.
+// `weekIdx` is the block-week position and resets on long gaps.
+export const overrideMode = (settings, n) => {
+  const ov = settings.cycleOverrides?.[n];
+  return (typeof ov === 'string' ? ov : ov?.mode) || null;
+};
 
-  let best = null;
-  // More sessions > higher priority > original order kept > native days kept > earlier.
-  const score = (p) => {
-    const used = p.filter(Boolean);
-    const order = used.map((k) => TRAINING_DAYS.indexOf(k));
-    let inversions = 0;
-    for (let i = 0; i < order.length; i++) for (let j = i + 1; j < order.length; j++) if (order[i] > order[j]) inversions++;
-    return [used.length, used.reduce((t, k) => t + SESSION_PRIORITY[k], 0), -inversions,
-      p.filter((k, i) => k && dayKeyOf(days[i]) === k).length,
-      -p.reduce((t, k, i) => t + (k ? i : 0), 0)];
-  };
-  const better = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
-  const dfs = (i, prev, left, plan) => {
-    if (i === days.length) {
-      const sc = score(plan);
-      if (!best || better(sc, best.sc)) best = { plan: [...plan], sc };
-      return;
-    }
-    const isSun = dayKeyOf(days[i]) === 'sun';
-    for (const k of left) {
-      if (conflicts(k, prev) || (isSun && conflicts(k, 'mon'))) continue;
-      plan.push(k);
-      dfs(i + 1, k, left.filter((x) => x !== k), plan);
-      plan.pop();
-    }
-    plan.push(null);
-    dfs(i + 1, null, left, plan);
-    plan.pop();
-  };
-  dfs(0, before, wanted, []);
-  const plan = (best?.plan || []).map((k, i) => ({ date: days[i], day: k }));
-  const scheduled = new Set(plan.map((p) => p.day).filter(Boolean));
-  const nativeDate = (k) => addDays(ws, (DAY_KEYS.indexOf(k) + 6) % 7);
+export function cyclePhase(weekIdx, settings, n = weekIdx) {
+  const i = Math.max(0, weekIdx + (settings.weekOffset || 0));
+  const block = Math.floor(i / 8) + 1;
+  const week = (i % 8) + 1;
+  let phase = week <= 2 ? 'adapt' : week <= 7 ? 'overload' : 'deload';
+  const examMode = overrideMode(settings, n);
+  let deloadSkipped = false;
+  if (examMode === 'deload') phase = 'deload';
+  else if (week === 8 && (settings.skippedDeloads || []).includes(block)) {
+    phase = 'overload';
+    deloadSkipped = true;
+  }
+  return { pre: false, block, week, phase, examMode, deloadSkipped };
+}
+
+export const cycleSessions = (n, settings) =>
+  ROTATION.filter((k) => !(k === 'sat' && overrideMode(settings, n) === 'skipSat'));
+
+function gapReset(st, date, settings) {
+  if (!st.last) return null;
+  const gap = dayDiff(st.last, date);
+  const had = st.done.size > 0;
+  if (gap >= RESTART_BLOCK_DAYS) {
+    st.weekIdx -= (st.weekIdx + (settings.weekOffset || 0)) % 8;
+    if (had) st.n++;
+    st.done = new Set();
+    return 'block';
+  }
+  if (gap >= RESTART_ROTATION_DAYS && had) {
+    st.n++;
+    st.done = new Set();
+    return 'rotation';
+  }
+  return null;
+}
+
+// Replays completed block sessions in date order. `tag(session, phaseInfo)` is called for each.
+function walkRotation(sessions, settings, untilDate, tag) {
+  const st = { n: 0, weekIdx: 0, done: new Set(), last: null, lastDay: null, cycleStart: null };
+  const list = sortedSessions(sessions).reverse().filter((s) => s.status === 'done'
+    && dayDiff(settings.blockStartDate, s.date) >= 0 && (!untilDate || dayDiff(s.date, untilDate) >= 0));
+  for (const s of list) {
+    gapReset(st, s.date, settings);
+    if (tag) tag(s, cyclePhase(st.weekIdx, settings, st.n));
+    const need = cycleSessions(st.n, settings);
+    if (!st.done.size) st.cycleStart = s.date;
+    if (need.includes(s.templateDay)) st.done.add(s.templateDay);
+    if (need.every((k) => st.done.has(k))) { st.n++; st.weekIdx++; st.done = new Set(); }
+    st.last = s.date;
+    st.lastDay = s.templateDay;
+  }
+  return st;
+}
+
+// Where the rotation stands on `date`: phase info, the next session, and whether today is a rest slot.
+// `idx` is the cycle number used as the cycleOverrides key.
+export function rotationState(sessions, settings, date) {
+  if (dayDiff(settings.blockStartDate, date) < 0) {
+    return { pre: true, block: 0, week: 0, phase: 'pre', examMode: null, next: null, upcoming: [], done: [], restToday: false };
+  }
+  const st = walkRotation(sessions, settings, date);
+  const doneToday = st.last === date;
+  const gap = st.last ? dayDiff(st.last, date) : null;
+  const restart = doneToday ? null : gapReset(st, date, settings);
+  const need = cycleSessions(st.n, settings);
+  const upcoming = need.filter((k) => !st.done.has(k));
   return {
-    today: doneToday ? null : plan[0]?.day ?? null,
-    plan,
-    dropped: wanted.filter((k) => !scheduled.has(k)),
-    shifted: plan.some((p) => p.day && dayKeyOf(p.date) !== p.day),
-    missed: wanted.filter((k) => dayDiff(nativeDate(k), date) > 0),
+    ...cyclePhase(st.weekIdx, settings, st.n),
+    idx: st.n,
+    next: upcoming[0] || null,
+    upcoming,
+    done: [...st.done],
+    cycleStart: st.done.size ? st.cycleStart : null,
+    doneToday,
+    gap,
+    restart,
+    lastDay: st.lastDay,
+    restToday: !doneToday && gap === 1 && REST_AFTER.includes(st.lastDay),
   };
 }
+
 
 export function canSkipDeload(block, settings) {
   return block >= 3 && (settings.injuryFreeBlocks || 0) >= 2;
@@ -306,7 +340,7 @@ export const DEFAULT_SETTINGS = {
   weekOffset: 0,
   injuryFreeBlocks: 0,
   examWeeks: [],
-  weekShifts: [],
+  cycleOverrides: {},
   skippedDeloads: [],
   blockOverrides: {},
   rest: {
@@ -527,11 +561,19 @@ function weakestPlusOne(reps, planned, cap, fill) {
   return { target: t, idx };
 }
 
-function daysSinceTrained(ex, sessions, date) {
+// Longest stretch without any workout since this exercise (or its substitute) was last done.
+// Covers the whole first rotation after a break, not just the first session back.
+function breakSinceTrained(ex, sessions, date) {
   const ids = [ex.id, ex.originalId].filter(Boolean);
   const hit = (e) => doneSets(e).length && (ids.includes(e.exerciseId) || ids.includes(e.substitutedFor));
-  const s = sortedSessions(sessions).find((x) => isCountable(x) && dayDiff(x.date, date) >= 0 && (x.entries || []).some(hit));
-  return s ? dayDiff(s.date, date) : 0;
+  const past = sortedSessions(sessions).filter((x) => isCountable(x) && dayDiff(x.date, date) >= 0);
+  const lastHit = past.find((x) => (x.entries || []).some(hit));
+  if (!lastHit) return 0;
+  const dates = [...new Set(past.filter((x) => dayDiff(lastHit.date, x.date) >= 0).map((x) => x.date))].sort();
+  dates.push(date);
+  let max = 0;
+  for (let i = 1; i < dates.length; i++) max = Math.max(max, dayDiff(dates[i - 1], dates[i]));
+  return max;
 }
 
 export function recommend(ex, ctx) {
@@ -609,15 +651,13 @@ export function recommend(ex, ctx) {
     });
   }
 
-  // Each exercise is trained weekly, so a 14+ day gap means at least one missed week.
-  // Days where the original or a substitute was done count as trained.
-  const gap = daysSinceTrained(ex, sessions, date);
+  const gap = breakSinceTrained(ex, sessions, date);
   if (gap >= RETURN_HOLD_DAYS) {
     const holdReps = Array.from({ length: planned }, (_, i) => Math.min(hi, last.reps[i] ?? lo));
     if (ex.category === 'bodyweight' || gap < RETURN_REDUCE_DAYS) {
       return out({
         weight: last.weight, level: last.level, targetReps: holdReps, flags: ['returnHold'],
-        reason: `${gap}일 만에 복귀: 마지막 무게 그대로, 이번엔 증량 없음`,
+        reason: `${gap}일 공백 후 첫 바퀴: 마지막 무게 그대로, 이번엔 증량 없음`,
       });
     }
     const base = ex.baseWeight || 0;
@@ -974,14 +1014,14 @@ export function weeklyTargets(routine) {
   return t;
 }
 
-export function weeklySets(routine, sessions, weekStart) {
+export function weeklySets(routine, sessions, weekStart, span = 7) {
   const done = {};
   for (const m of MUSCLE_ORDER) done[m] = 0;
   for (const s of sessions) {
     if (s.status !== 'done' && s.status !== 'active') continue;
     if (s.phase === 'pre') continue;
     const d = dayDiff(weekStart, s.date);
-    if (d < 0 || d >= 7) continue;
+    if (d < 0 || d >= span) continue;
     for (const e of s.entries || []) {
       const m = muscleOfEntry(routine, e);
       if (m) done[m] += doneSets(e).length;
@@ -1086,7 +1126,7 @@ export function setString(s) {
 }
 
 export function sessionsInRange(state, range, today) {
-  const info = blockInfo(today, state.settings);
+  const info = rotationState(state.sessions, state.settings, today);
   const ws = weekStartOf(today);
   return sortedSessions(state.sessions).filter((s) => {
     if (s.status !== 'done') return false;
@@ -1102,7 +1142,7 @@ const RANGE_LABEL = { week: '이번 주', block: '이번 블록', all: '전체',
 
 export function exportMarkdown(state, range, today = localDate()) {
   const { routine, settings, body } = state;
-  const info = blockInfo(today, settings);
+  const info = rotationState(state.sessions, settings, today);
   const list = sessionsInRange(state, range, today);
   const L = [];
   const rate = weightRate(body.weights || [], today);
@@ -1110,7 +1150,8 @@ export function exportMarkdown(state, range, today = localDate()) {
   L.push(`# 헬스 기록 검토 요청 (루틴 ${routine.version})`);
   L.push('');
   L.push(`- 기간: ${RANGE_LABEL[range]} (${list.length}세션) · 작성일 ${today}`);
-  L.push(`- 현재: ${info.pre ? '블록 전' : `B${info.block} W${info.week} ${PHASE_LABEL[info.phase]}`}${info.examMode ? ` (시험 주간: ${info.examMode})` : ''} · 블록 시작 ${settings.blockStartDate}`);
+  L.push(`- 현재: ${info.pre ? '블록 전' : `B${info.block} W${info.week} ${PHASE_LABEL[info.phase]} · 다음 세션 ${info.next ? routine.days[info.next].title : '–'}`}${info.examMode ? ` (시험: ${info.examMode})` : ''} · 블록 시작 ${settings.blockStartDate}`);
+  L.push('- 일정: 요일 고정 아님. Upper A → Lower A → 휴식 → Upper B → Lower B → Aesthetics → 휴식 순서로 반복, 한 바퀴 = 블록 1주. 빠지면 그 세션부터 이어서, 2주 이상 공백이면 Upper A부터(같은 주차 반복), 4주 이상이면 블록 1주차부터');
   L.push(`- 기본 정보: ${settings.profile.heightCm}cm, ${settings.profile.birthYear}년생 남성, 윙스팬 190cm · 7일 평균 ${avgNow ? avgNow.toFixed(1) + 'kg' : '–'}${rate && !rate.insufficient ? ` · ${rate.span}일 추세 월 ${rate.rate >= 0 ? '+' : ''}${rate.rate.toFixed(2)}kg` : ''}`);
   L.push('- 규칙: 더블 프로그레션(모든 세트 상단 + 목표 RIR → 최소 단위 증량, 레터럴은 2회 연속), 증량 후 목표 max(lo,hi-2)·최소 lo, 목표보다 낮은 RIR로 상단 달성은 2회 연속 시 증량');
   L.push('- 강도: W1~2 RIR 2~3 / W3~7 복합 1~2·고립 0~2 / W8 디로드(세트 절반, 85~90%, RIR 3~4). 부분반복(+P)은 진행 판단 제외');
@@ -1120,7 +1161,7 @@ export function exportMarkdown(state, range, today = localDate()) {
   for (const s of list) {
     const mins = s.endedAt && s.startedAt ? Math.round((s.endedAt - s.startedAt) / 60000) : null;
     L.push('');
-    L.push(`### ${s.date} ${DAY_LABEL[s.templateDay]} ${routine.days[s.templateDay]?.title || ''} (${s.phase === 'pre' ? '블록 전' : `B${s.block} W${s.week} ${PHASE_LABEL[s.phase]}`}${mins ? `, ${mins}분` : ''})`);
+    L.push(`### ${s.date} (${DAY_LABEL[dayKeyOf(s.date)]}) ${routine.days[s.templateDay]?.title || ''} (${s.phase === 'pre' ? '블록 전' : `B${s.block} W${s.week} ${PHASE_LABEL[s.phase]}`}${mins ? `, ${mins}분` : ''})`);
     L.push('| 종목 | 단위 | 세트 | 추천 | 비고 |');
     L.push('|---|---|---|---|---|');
     for (const e of s.entries || []) {
@@ -1161,12 +1202,12 @@ export function exportMarkdown(state, range, today = localDate()) {
   L.push('## 다음 추천 요약');
   if (!info.pre) {
     const pctx = { phase: info.phase, sessions: state.sessions, painLogs: state.painLogs, date: today };
-    L.push('| 요일 | 종목 | 추천 | 이유 |');
+    L.push('| 세션 | 종목 | 추천 | 이유 |');
     L.push('|---|---|---|---|');
-    for (const day of TRAINING_DAYS) {
+    for (const day of info.upcoming.length ? info.upcoming : TRAINING_DAYS) {
       for (const e of sessionPlan(routine, day, settings, info.block)) {
         const r = recommend(e, pctx);
-        L.push(`| ${DAY_LABEL[day]} | ${e.name} | ${r.weight == null ? '–' : fmtW(r.weight) + e.unit} ${r.targetReps.join('/')} RIR${r.rir.join('~')} | ${r.reason} |`);
+        L.push(`| ${routine.days[day].title} | ${e.name} | ${r.weight == null ? '–' : fmtW(r.weight) + e.unit} ${r.targetReps.join('/')} RIR${r.rir.join('~')} | ${r.reason} |`);
       }
     }
   } else L.push('- 블록 시작 전');
@@ -1236,10 +1277,8 @@ export function exportCSV(state) {
 
 export function recomputeSessionBlocks(sessions, settings) {
   for (const s of sessions) {
-    const b = blockInfo(s.date, settings);
-    s.block = b.block;
-    s.week = b.week;
-    s.phase = b.phase;
+    if (dayDiff(settings.blockStartDate, s.date) < 0) Object.assign(s, { block: 0, week: 0, phase: 'pre' });
   }
+  walkRotation(sessions, settings, null, (s, p) => Object.assign(s, { block: p.block, week: p.week, phase: p.phase }));
   return sessions;
 }

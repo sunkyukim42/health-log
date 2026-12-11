@@ -452,40 +452,55 @@ export const cases = [
     },
   },
   {
-    id: '29b', name: '공백 복귀: 2주 → 유지, 3주 → 90%, 5주 → 80% · 주차 미루기는 이후 날짜만',
+    id: '29b', name: '공백 복귀: 7일까지 평소, 8일+ 유지, 14일+ 90%, 28일+ 80% · 첫 바퀴 전체 적용',
     run(E, t) {
       const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-incline-smith');
       const sessions = [S('2026-12-28', 'overload', [En(ex.id, 'kg', reps3(70, 10, 10, 10))])];
-      const rec = (date) => E.recommend(ex, { phase: 'overload', sessions, painLogs: [], date });
+      const rec = (date, ss = sessions) => E.recommend(ex, { phase: 'overload', sessions: ss, painLogs: [], date });
       t.eq(rec('2027-01-04').weight, 72.5, '7일 → 정상 증량');
-      const a = rec('2027-01-11');
-      t.eq([a.weight, a.flags.includes('returnHold')], [70, true], '14일 → 유지');
-      const b = rec('2027-01-18');
-      t.eq([b.weight, b.flags.includes('returnReduce')], [62.5, true], '21일 → 90%');
-      t.eq(rec('2027-02-01').weight, 55, '35일 → 80%');
-      const st = { ...E.DEFAULT_SETTINGS, weekShifts: [{ from: '2027-01-11', weeks: -2 }] };
-      t.eq(E.blockInfo('2027-01-04', st).week, 4, '미루기 전 날짜는 그대로');
-      t.eq(E.blockInfo('2027-01-11', st).week, 3, '미룬 주부터 -2주');
+      const a = rec('2027-01-05');
+      t.eq([a.weight, a.flags.includes('returnHold')], [70, true], '8일 → 유지');
+      const b = rec('2027-01-11');
+      t.eq([b.weight, b.flags.includes('returnReduce')], [62.5, true], '14일 → 90%');
+      t.eq(rec('2027-01-25').weight, 55, '28일 → 80%');
+      const back = [...sessions, S('2027-01-12', 'overload', [En('tue-hack', 'kg', reps3(100, 10, 10, 10))])];
+      t.eq(rec('2027-01-14', back).weight, 62.5, '복귀 후 다른 세션을 했어도 이 종목 첫 회는 90%');
     },
   },
   {
-    id: '29c', name: '빠진 세션은 남은 날로 밀기 (같은 부위 연속 금지, 토 Aesthetics부터 생략)',
+    id: '29c', name: '로테이션: 빠지면 이어서, 2주+ Upper A부터, 4주+ 블록 1주차부터',
     run(E, t) {
       const mk = (date, day) => ({ id: date + day, date, templateDay: day, status: 'done', entries: [] });
-      const P = (sessions, date) => {
-        const p = E.planWeek(sessions, date, E.DEFAULT_SETTINGS);
-        return { today: p.today, days: p.plan.map((x) => x.day), dropped: p.dropped };
+      const st = E.DEFAULT_SETTINGS;
+      const R = (ss, date, settings = st) => E.rotationState(ss, settings, date);
+      t.eq(R([], '2026-12-10').pre, true, '블록 시작 전');
+      const r0 = R([], '2026-12-14');
+      t.eq([r0.next, r0.week, r0.phase], ['mon', 1, 'adapt'], '첫날 Upper A');
+      const two = [mk('2026-12-14', 'mon'), mk('2026-12-15', 'tue')];
+      const r1 = R(two, '2026-12-16');
+      t.eq([r1.next, r1.restToday], ['thu', true], 'Lower A 다음 날은 휴식, 다음은 Upper B');
+      const r2 = R([mk('2026-12-14', 'mon')], '2026-12-17');
+      t.eq([r2.next, r2.restToday], ['tue', false], '빠진 Lower A부터 이어서');
+      const cyc = (start, n) => {
+        const out = [];
+        for (let c = 0; c < n; c++) [0, 1, 3, 4, 5].forEach((o, i) => out.push(mk(E.addDays(start, c * 7 + o), E.ROTATION[i])));
+        return out;
       };
-      t.eq(P([], '2027-01-04').days, ['mon', 'tue', null, 'thu', 'fri', 'sat', null], '평소 주');
-      t.eq(P([], '2027-01-05').days, ['mon', 'tue', 'thu', 'fri', 'sat', null], '월 빠짐 → 하루씩 밀기');
-      const thu = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue')], '2027-01-08');
-      t.eq([thu.today, thu.dropped], ['thu', ['sat']], '목 빠짐 → 금 Upper B, 토 생략');
-      const fri = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue'), mk('2027-01-07', 'thu')], '2027-01-09');
-      t.eq([fri.days, fri.dropped], [['sat', 'fri'], []], '금 빠짐 → 토 Aesthetics, 일 Lower B');
-      const sat = P([mk('2027-01-04', 'mon'), mk('2027-01-05', 'tue'), mk('2027-01-07', 'thu'), mk('2027-01-08', 'fri')], '2027-01-10');
-      t.eq([sat.today, sat.dropped], [null, ['sat']], '일요일엔 다음 날 Upper A와 겹치는 세션 안 넣음');
-      const sk = E.planWeek([], '2027-01-04', { ...E.DEFAULT_SETTINGS, examWeeks: [{ weekStart: '2027-01-04', mode: 'skipSat' }] });
-      t.ok(!sk.plan.some((p) => p.day === 'sat'), '시험 주간 토 생략');
+      const one = cyc('2026-12-14', 1);
+      const r3 = R(one, '2026-12-21');
+      t.eq([r3.next, r3.week], ['mon', 2], '한 바퀴 끝 → 2주차');
+      const late = R(one, '2026-12-28');
+      t.eq([late.next, late.week], ['mon', 2], '요일과 무관하게 바퀴 단위로 진행');
+      const r4 = R(two, '2026-12-30');
+      t.eq([r4.next, r4.week, r4.restart], ['mon', 1, 'rotation'], '15일 공백 → Upper A부터, 같은 주차');
+      const three = cyc('2026-12-14', 3);
+      const r5 = R(three, E.addDays('2026-12-14', 14 + 5 + 30));
+      t.eq([r5.next, r5.week, r5.restart], ['mon', 1, 'block'], '30일 공백 → 블록 1주차');
+      const tagged = three.map((s) => ({ ...s }));
+      E.recomputeSessionBlocks(tagged, st);
+      t.eq([tagged[0].week, tagged[14].week, tagged[14].phase], [1, 3, 'overload'], '세션에 바퀴 기준 주차 기록');
+      const skip = { ...st, cycleOverrides: { 0: 'skipSat' } };
+      t.eq(R(one.slice(0, 4), '2026-12-19', skip).week, 2, 'Aesthetics 생략 바퀴는 4세션에 끝');
     },
   },
   {
