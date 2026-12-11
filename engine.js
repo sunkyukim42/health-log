@@ -1,6 +1,6 @@
 // Pure logic shared by index.html and Node tests. No DOM access here.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const ROUTINE_VERSION = 'v4';
 export const PAIN_WINDOW_DAYS = 7;
 export const RED_FLAG_WINDOW_DAYS = 14;
@@ -83,17 +83,20 @@ export const RESTART_BLOCK_DAYS = 28;
 
 // `n` counts cycles and never goes back, so overrides stay attached to the cycle they were set on.
 // `weekIdx` is the block-week position and resets on long gaps.
-export const overrideMode = (settings, n) => {
+// A deload override set mid-cycle (`from`) only applies from that date, so sessions already done stay overload.
+export const overrideMode = (settings, n, date) => {
   const ov = settings.cycleOverrides?.[n];
-  return (typeof ov === 'string' ? ov : ov?.mode) || null;
+  const mode = (typeof ov === 'string' ? ov : ov?.mode) || null;
+  if (mode === 'deload' && date && ov?.from && date < ov.from) return null;
+  return mode;
 };
 
-export function cyclePhase(weekIdx, settings, n = weekIdx) {
+export function cyclePhase(weekIdx, settings, n = weekIdx, date) {
   const i = Math.max(0, weekIdx + (settings.weekOffset || 0));
   const block = Math.floor(i / 8) + 1;
   const week = (i % 8) + 1;
   let phase = week <= 2 ? 'adapt' : week <= 7 ? 'overload' : 'deload';
-  const examMode = overrideMode(settings, n);
+  const examMode = overrideMode(settings, n, date);
   let deloadSkipped = false;
   if (examMode === 'deload') phase = 'deload';
   else if (week === 8 && (settings.skippedDeloads || []).includes(block)) {
@@ -131,7 +134,7 @@ function walkRotation(sessions, settings, untilDate, tag) {
     && dayDiff(settings.blockStartDate, s.date) >= 0 && (!untilDate || dayDiff(s.date, untilDate) >= 0));
   for (const s of list) {
     gapReset(st, s.date, settings);
-    if (tag) tag(s, cyclePhase(st.weekIdx, settings, st.n));
+    if (tag) tag(s, cyclePhase(st.weekIdx, settings, st.n, s.date));
     const need = cycleSessions(st.n, settings);
     if (!st.done.size) st.cycleStart = s.date;
     if (need.includes(s.templateDay)) st.done.add(s.templateDay);
@@ -155,7 +158,7 @@ export function rotationState(sessions, settings, date) {
   const need = cycleSessions(st.n, settings);
   const upcoming = need.filter((k) => !st.done.has(k));
   return {
-    ...cyclePhase(st.weekIdx, settings, st.n),
+    ...cyclePhase(st.weekIdx, settings, st.n, date),
     idx: st.n,
     next: upcoming[0] || null,
     upcoming,
@@ -186,22 +189,58 @@ export function plannedSetCount(ex, phase) {
 
 /* ---------------- routine v4 seed ---------------- */
 
-const alt = (id, name, rank, unit = 'lb', increment = 5, extra = {}) => ({ id, name, rank, unit, increment, ...extra });
+// How a lift is logged, stored on each exercise:
+//   loadMode: 'stack' (machine/cable, total) | 'plates' (loaded plates) | 'dumbbell' (one dumbbell) | 'oneSide' (one arm's load) | 'none'
+//   perSide: reps counted per side (weaker side) · plateSides: 2 both sleeves, 1 one sleeve (T-bar), 0 no plates
+// Name patterns only suggest defaults for new exercises and fill fields on old data.
+const PER_SIDE_NAME = /불가리안|원암|한 팔|사이드 라잉|커프/;
+const TWO_SIDED_NAME = /스미스|핵스쿼트|펜듈럼|레그프레스|루마니안|데드리프트|바벨/;
+const ONE_SIDED_NAME = /T바/;
+export const LOAD_MODES = { stack: '머신·케이블 (표시 무게)', plates: '원판 합계', dumbbell: '덤벨 1개', oneSide: '한쪽 무게' };
+
+export function inferLoadFields(name = '', category) {
+  if (category === 'bodyweight') return { loadMode: 'none', perSide: false, plateSides: 0 };
+  const dumbbell = /덤벨/.test(name);
+  const perSide = PER_SIDE_NAME.test(name);
+  const plateSides = dumbbell ? 0 : TWO_SIDED_NAME.test(name) ? 2 : ONE_SIDED_NAME.test(name) ? 1 : 0;
+  const loadMode = perSide ? (/불가리안/.test(name) || dumbbell ? 'dumbbell' : 'oneSide')
+    : dumbbell ? 'dumbbell' : plateSides ? 'plates' : 'stack';
+  return { loadMode, perSide, plateSides };
+}
+
+// Fills load fields on items saved before they existed. Items that already have loadMode are left alone,
+// so a later manual change (e.g. perSide off) is never overwritten.
+export function fillLoadFields(item, category) {
+  if (!item || item.loadMode !== undefined) return item;
+  const inf = inferLoadFields(item.name, category);
+  item.loadMode = inf.loadMode;
+  item.plateSides = item.plateSides ?? inf.plateSides;
+  item.perSide = !!item.perSide || inf.perSide;
+  return item;
+}
+
+const alt = (id, name, rank, unit = 'lb', increment = 5, extra = {}) => ({ id, name, rank, unit, increment, ...inferLoadFields(name), ...extra });
 
 function ex(id, day, order, name, sets, lo, hi, category, muscle, opts = {}) {
   const lowerCompound = category === 'compound' && ['quads', 'hamstrings'].includes(muscle);
   const unit = opts.unit || 'lb';
   const defaultInc = unit === 'kg' ? (lowerCompound ? 5 : 2.5) : lowerCompound ? 10 : 5;
+  const inf = inferLoadFields(name, category);
   return {
     id, day, order, name, sets, repRange: [lo, hi], category, muscle,
     unit, increment: opts.increment ?? defaultInc,
     strictProgression: !!opts.strict, partialsAllowed: !!opts.partials,
     supersetGroup: opts.ss, supersetRequiresCable: !!opts.ssCable,
     cue: opts.cue || '', setupNote: '', warmup: !!opts.warmup, benchmark: !!opts.benchmark,
-    cable: !!opts.cable, perSide: !!opts.perSide, restKey: opts.restKey,
+    cable: !!opts.cable, restKey: opts.restKey,
+    loadMode: opts.loadMode ?? inf.loadMode, perSide: opts.perSide ?? inf.perSide, plateSides: opts.plateSides ?? inf.plateSides,
     alternatives: opts.alts || [], bodyweightLevels: opts.levels,
   };
 }
+
+export const EXTRA_DAY = 'extra';
+const EXTRA_CRUNCH_CUE = '팔로 당기지 말고 갈비뼈를 골반 쪽으로 말기. 내릴 때 2초';
+const EXTRA_TORSO_CUE = '가볍게, 고반복. 골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽';
 
 export const DEFAULT_ROUTINE = {
   version: ROUTINE_VERSION,
@@ -288,7 +327,7 @@ export const DEFAULT_ROUTINE = {
     ex('fri-rdl', 'fri', 2, '루마니안 데드리프트', 3, 6, 10, 'compound', 'hamstrings', {
       warmup: true, cue: '허리 중립, 스트랩 사용',
     }),
-    ex('fri-seated-curl', 'fri', 3, '시티드 레그컬', 3, 8, 12, 'isolation', 'hamstrings', { cue: '화요일보다 무겁게' }),
+    ex('fri-seated-curl', 'fri', 3, '시티드 레그컬', 3, 8, 12, 'isolation', 'hamstrings', { cue: 'Lower A보다 무겁게' }),
     ex('fri-bulgarian', 'fri', 4, '불가리안 스플릿 스쿼트', 2, 8, 12, 'compound', 'quads', { perSide: true, increment: 5 }),
     ex('fri-leg-ext', 'fri', 5, '레그 익스텐션', 3, 12, 15, 'isolation', 'quads', {
       cue: '무릎과 기구 회전축이 맞고 골반이 뜨지 않는 범위에서 등받이를 뒤로',
@@ -322,14 +361,13 @@ export const DEFAULT_ROUTINE = {
 };
 
 // Optional finishers: added from the session screen when there's time. Not part of weekly targets.
-export const EXTRA_DAY = 'extra';
 function EXTRA_EXERCISES() {
   return [
-    ex('extra-torso-rotation', 'extra', 1, '토르소 로테이션 머신', 2, 12, 15, 'isolation', 'abs', {
-      perSide: true, cue: '골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽',
+    ex('extra-ab-crunch', 'extra', 1, '앱도미널 크런치 머신', 2, 10, 15, 'isolation', 'abs', {
+      cue: EXTRA_CRUNCH_CUE,
     }),
-    ex('extra-ab-crunch', 'extra', 2, '앱도미널 크런치 머신', 2, 10, 15, 'isolation', 'abs', {
-      cue: '팔로 당기지 말고 갈비뼈를 골반 쪽으로 말기. 내릴 때 2초',
+    ex('extra-torso-rotation', 'extra', 2, '토르소 로테이션 머신', 2, 12, 15, 'isolation', 'abs', {
+      perSide: true, loadMode: 'stack', cue: EXTRA_TORSO_CUE,
     }),
   ];
 }
@@ -387,8 +425,32 @@ export function createInitialState() {
   };
 }
 
+const OLD_TORSO_CUE = '골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽';
+
+// Each step runs once, from version n to n+1.
 const MIGRATIONS = {
-  // 1: (s) => { ...; s.schemaVersion = 2; return s; },
+  // v1 → v2: load fields on exercises, finisher order, plate default, weekday wording in cues.
+  1: (s) => {
+    const r = s.routine;
+    if (r?.exercises) {
+      for (const e of r.exercises) {
+        fillLoadFields(e, e.category);
+        for (const a of e.alternatives || []) fillLoadFields(a, e.category);
+      }
+      if (!r.days) r.days = clone(DEFAULT_ROUTINE.days);
+      if (!r.days[EXTRA_DAY]) r.days[EXTRA_DAY] = clone(DEFAULT_ROUTINE.days[EXTRA_DAY]);
+      for (const e of EXTRA_EXERCISES()) if (!findExercise(r, e.id)) r.exercises.push(e);
+      const crunch = findExercise(r, 'extra-ab-crunch');
+      const torso = findExercise(r, 'extra-torso-rotation');
+      if (crunch && torso && crunch.order > torso.order) [crunch.order, torso.order] = [torso.order, crunch.order];
+      if (torso && torso.cue === OLD_TORSO_CUE) torso.cue = EXTRA_TORSO_CUE;
+      const curl = findExercise(r, 'fri-seated-curl');
+      if (curl && curl.cue === '화요일보다 무겁게') curl.cue = 'Lower A보다 무겁게';
+    }
+    if (s.settings?.plates?.lb?.join() === '40,25,10,5') s.settings.plates.lb = [45, 25, 10, 5];
+    s.schemaVersion = 2;
+    return s;
+  },
 };
 
 export function migrate(raw) {
@@ -409,12 +471,8 @@ export function migrate(raw) {
     rest: { ...base.settings.rest, ...(s.settings.rest || {}) },
     plates: { ...base.settings.plates, ...(s.settings.plates || {}) },
   };
-  if (s.settings.plates.lb?.join() === '40,25,10,5') s.settings.plates.lb = [...base.settings.plates.lb];
   s.body = { ...base.body, ...s.body };
-  if (!s.routine.days[EXTRA_DAY]) {
-    s.routine.days[EXTRA_DAY] = clone(DEFAULT_ROUTINE.days[EXTRA_DAY]);
-    for (const e of EXTRA_EXERCISES()) if (!findExercise(s.routine, e.id)) s.routine.exercises.push(e);
-  }
+  // Below this line everything must be idempotent: migrate(migrate(x)) equals migrate(x).
   normalizeIncrements(s.routine, s.settings);
   return s;
 }
@@ -441,6 +499,7 @@ export function resolveExercise(routine, id) {
       return {
         ...parent,
         id: a.id, name: a.name, unit: a.unit, increment: a.increment, cable: !!a.cable, baseWeight: a.baseWeight || 0,
+        loadMode: a.loadMode ?? 'stack', perSide: !!a.perSide, plateSides: a.plateSides || 0,
         strictProgression: a.strict ?? parent.strictProgression,
         partialsAllowed: false, benchmark: false, alternatives: [], setupNote: a.setupNote || '',
         originalId: parent.id,
@@ -760,9 +819,8 @@ export function recommend(ex, ctx) {
       });
     }
     const nn = ok ? n + 1 : n;
-    const topLight = last.weight > 0 && inc / last.weight > BIG_JUMP_RATIO ? hi + 2 : hi;
     return out({
-      ...stepLoadRec(step.heavy, step.light, nn, planned, lo, topLight, heavyReps, lightReps),
+      ...stepLoadRec(step.heavy, step.light, nn, planned, lo, hi, heavyReps, lightReps),
       flags: ['stepLoad', ok ? 'increase' : 'hold'],
       reason: ok
         ? `${H} ${n}세트 모두 ${lo}회 이상 → 이번엔 앞 ${nn}세트를 ${H}로`
@@ -771,7 +829,10 @@ export function recommend(ex, ctx) {
   }
 
   const bigJump = last.weight > 0 && inc / last.weight > BIG_JUMP_RATIO;
-  const top = bigJump ? hi + 2 : hi;
+  // A big jump is split across sets when there are 2+ sets, so the normal top is enough.
+  // With a single set there's no split, so it still needs top+2 first.
+  const staged = bigJump && planned > 1;
+  const top = bigJump && !staged ? hi + 2 : hi;
   const repsTop = (s) => s.reps.length >= s.planned && s.reps.every((r) => r >= top);
   const rirOk = (s) => s.rirs.every((r) => r == null || r >= rir[0]);
   const prev = work[1] ? summarize(work[1], ex) : null;
@@ -801,7 +862,7 @@ export function recommend(ex, ctx) {
     const known = last.rirs.filter((r) => r != null);
     const minR = known.length ? Math.min(...known) : '?';
     const why = prevTop ? `2회 연속 상단 ${top}회` : `지난 ${last.reps.length}세트 모두 ${top}회 이상 @RIR${minR}`;
-    if (bigJump && planned > 1) {
+    if (staged) {
       const heavy = stepBy(last.weight, inc);
       return out({
         ...stepLoadRec(heavy, last.weight, 1, planned, lo, top, [], last.reps),
@@ -831,7 +892,9 @@ export function recommend(ex, ctx) {
   }
 
   const { target, idx } = weakestPlusOne(last.reps, planned, top, lo);
-  const bigNote = bigJump ? ` · 증량 폭이 커서 상단 ${top}회까지 채운 뒤 증량` : '';
+  const bigNote = !bigJump ? '' : staged
+    ? ` · 상단 ${top}회 채우면 첫 세트부터 나눠서 증량`
+    : ` · 증량 폭이 커서 상단 ${top}회까지 채운 뒤 증량`;
   return out({
     weight: last.weight, targetReps: target, flags: [...flags, 'hold'],
     reason: `총 ${last.total}회 → ${last.total + 1}회 이상 목표 (${idx + 1}세트 +1)${bigNote}${rirNote}`,
@@ -912,13 +975,7 @@ export function entryVolume(entry) {
 
 /* ---------------- load guide · plates ---------------- */
 
-const TWO_SIDED_PLATES = /스미스|핵스쿼트|펜듈럼|레그프레스|루마니안|데드리프트|바벨/;
-const ONE_SIDED_PLATES = /T바/;
-
-export const plateSides = (v) => {
-  if (!v || v.category === 'bodyweight' || /덤벨/.test(v.name)) return 0;
-  return TWO_SIDED_PLATES.test(v.name) ? 2 : ONE_SIDED_PLATES.test(v.name) ? 1 : 0;
-};
+export const plateSides = (v) => (!v || v.category === 'bodyweight' || v.loadMode !== 'plates' ? 0 : v.plateSides || 0);
 
 // Smallest possible change for plate-loaded lifts: smallest plate on each loaded side.
 export function minPlateStep(v, plates = DEFAULT_SETTINGS.plates) {
@@ -940,27 +997,25 @@ export function normalizeIncrements(routine, settings) {
   return changed;
 }
 
-// How the weight of this exercise is logged: 'single' (one side / one dumbbell), 'plates' (both sides summed), or null.
+// How the weight of this exercise is logged: 'single' (one side / one dumbbell), 'plates' (loaded plates), or null.
 export function loadType(v) {
   if (!v || v.category === 'bodyweight') return null;
-  if (/불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name) || v.perSide) return 'single';
-  if (/덤벨/.test(v.name)) return 'single';
-  if (plateSides(v)) return 'plates';
+  if (v.loadMode === 'oneSide' || v.loadMode === 'dumbbell') return 'single';
+  if (v.loadMode === 'plates') return 'plates';
   return null;
 }
 
 export function loadGuide(v) {
-  const t = loadType(v);
-  if (t === 'single') {
-    if (/불가리안/.test(v.name)) return '덤벨 1개 무게 · 횟수는 한쪽 다리 (약한 쪽)';
-    if (/원암|한 팔|사이드 라잉|커프/.test(v.name)) return '한쪽 무게 · 횟수는 약한 쪽';
-    return '덤벨 1개 무게';
-  }
-  if (t === 'plates') return `${plateSides(v) === 2 ? '원판 양쪽 합계' : '끼운 원판 합계'}${v.baseWeight ? ` · 기본 ${fmtW(v.baseWeight)}${v.unit} 별도` : ' · 기본 무게는 기록·세팅에서'}`;
+  if (!v || v.category === 'bodyweight') return '';
+  const side = ['quads', 'hamstrings', 'calves'].includes(v.muscle) ? '한쪽 다리' : '약한 쪽';
+  if (v.loadMode === 'dumbbell') return v.perSide ? `덤벨 1개 무게 · 횟수는 ${side === '한쪽 다리' ? '한쪽 다리 (약한 쪽)' : '약한 쪽'}` : '덤벨 1개 무게';
+  if (v.loadMode === 'oneSide') return '한쪽 무게 · 횟수는 약한 쪽';
+  if (v.loadMode === 'plates') return `${plateSides(v) === 1 ? '끼운 원판 합계' : '원판 양쪽 합계'}${v.baseWeight ? ` · 기본 ${fmtW(v.baseWeight)}${v.unit} 별도` : ' · 기본 무게는 기록·세팅에서'}`;
+  if (v.perSide) return '표시 무게 · 횟수는 한쪽 기준 (약한 쪽)';
   return '';
 }
 
-export const isPerSideReps = (v) => !!v && (v.perSide || /불가리안|원암|한 팔|사이드 라잉|커프/.test(v.name));
+export const isPerSideReps = (v) => !!v?.perSide;
 
 // Plates per loaded side, given the logged plate total. Uses the gym's plate list from settings.
 export function plateBreakdown(v, total, plates = DEFAULT_SETTINGS.plates) {
@@ -994,6 +1049,11 @@ export function sessionSummary(session, sessions, routine) {
       }
     }
     if (session.phase === 'deload') { out.push({ ...item, status: 'deload' }); continue; }
+    if (stepLoadState(e)) {
+      const pr = !!entryBestE1rm(e) && entryBestE1rm(e) > Math.max(0, ...past.map((p) => entryBestE1rm(p.entry) || 0)) + 1e-6;
+      out.push({ ...item, status: pr ? 'pr' : 'step' });
+      continue;
+    }
     const last = past.find((p) => p.session.phase !== 'deload');
     if (!last) { out.push({ ...item, status: 'first' }); continue; }
     item.before = doneSets(last.entry).map(setString).join(' / ');
@@ -1015,9 +1075,10 @@ export function sessionSummary(session, sessions, routine) {
 /* ---------------- stall diagnosis ---------------- */
 
 // Oldest first, overload weeks only (adapt, deload, pre excluded).
+// Staged-increase sessions (two weights) are skipped: lighter sets doing fewer reps there isn't a decline.
 export function progressSeries(ex, sessions) {
   return getHistory(ex.id, ex.unit, sessions)
-    .filter((h) => h.session.phase === 'overload')
+    .filter((h) => h.session.phase === 'overload' && !stepLoadState(h.entry))
     .map((h) => summarize(h, ex))
     .reverse();
 }
@@ -1067,13 +1128,14 @@ export function diagnose(routine, sessions, opts = {}) {
   const recent = sessions.filter((s) => isCountable(s) && dayDiff(s.date, date) >= 0 && dayDiff(s.date, date) < 14);
   const tired = recent.filter((s) => s.fatigue).length >= 2;
   const handled = new Set();
+  const T = (day) => routine.days?.[day]?.title || day;
 
   const ml = findExercise(routine, 'thu-machine-lateral');
   const ll = findExercise(routine, 'sat-lying-lateral');
   if (ml && ll && isStalled(series[ml.id]) && isProgressing(series[ll.id])) {
     handled.add(ml.id);
     flags.push({ type: 'sitA', exerciseIds: [ml.id], muscle: 'sideDelt',
-      message: '토요일 레터럴은 오르는데 목요일 머신 레터럴만 정체: 후반부 피로 가능성. 세트를 늘리지 말고 하나만 시험 — 레터럴 휴식 90~120초 / 레터럴을 펙덱 앞으로' });
+      message: `${T('sat')} 레터럴은 오르는데 ${T('thu')} 머신 레터럴만 정체: 후반부 피로 가능성. 세트를 늘리지 말고 하나만 시험 — 레터럴 휴식 90~120초 / 레터럴을 펙덱 앞으로` });
   }
 
   const inc = findExercise(routine, 'mon-incline-smith');
@@ -1090,14 +1152,14 @@ export function diagnose(routine, sessions, opts = {}) {
     if (armTired && bwOk) {
       handled.add(inc.id); handled.add(lat.id);
       flags.push({ type: 'sitB', exerciseIds: [inc.id, lat.id], muscle: null,
-        message: '월요일 인클라인·랫풀다운이 2회 연속 하락 + 팔 피로: 토요일 팔 피로가 넘어온 것. 토요일 푸시다운이나 리버스 컬부터 1~2세트 줄이기' });
+        message: `${T('mon')} 인클라인·랫풀다운이 2회 연속 하락 + 팔 피로: ${T('sat')} 팔 피로가 넘어온 것. ${T('sat')} 푸시다운이나 리버스 컬부터 1~2세트 줄이기` });
     }
   }
 
   const fri = sortedSessions(sessions).find((s) => isCountable(s) && s.templateDay === 'fri');
   if (fri && (fri.entries || []).some((e) => e.exerciseId === 'fri-rdl' && (e.tags || []).includes('rdlStiff'))) {
     flags.push({ type: 'sitC', exerciseIds: ['fri-rdl'], muscle: 'hamstrings',
-      message: '금요일 카프 후 RDL이 뻣뻣하거나 어색함: 금요일만 RDL을 먼저 하고 카프를 뒤로' });
+      message: `${T('fri')} 카프 후 RDL이 뻣뻣하거나 어색함: ${T('fri')}만 RDL을 먼저 하고 카프를 뒤로` });
   }
 
   const dMuscles = new Set(declining.map((e) => e.muscle));

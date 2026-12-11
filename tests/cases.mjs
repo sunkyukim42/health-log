@@ -220,17 +220,22 @@ export const cases = [
     },
   },
   {
-    id: '15', name: '리스트 익스텐션 10lb·5lb 단위: 상단+2 규칙',
+    id: '15', name: '리스트 익스텐션 10→15lb (+50%): 나눠서 올리기면 상단 25회로 시작, 1세트면 상단+2',
     run(E, t) {
       const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'sat-wrist-ext');
       const ctx = (sessions) => ({ phase: 'overload', sessions, painLogs: [], date: '2027-01-09' });
-      const a = E.recommend(ex, ctx([S('2027-01-02', 'overload', [En(ex.id, 'lb', [[10, 25, 2], [10, 25, 2]])], { day: 'sat' })]));
-      t.eq(a.weight, 10, '25/25 hold');
-      t.ok(a.flags.includes('bigJump'), 'bigJump');
-      t.includes(a.reason, '27회', 'reason mentions 27');
-      const b = E.recommend(ex, ctx([S('2027-01-02', 'overload', [En(ex.id, 'lb', [[10, 27, 2], [10, 27, 2]])], { day: 'sat' })]));
-      t.eq(b.weight, 15, '27/27 increase');
-      t.eq([b.setWeights, b.targetReps], [[15, 10], [15, 27]], '+50%라 첫 세트만 15lb');
+      const last = (reps) => [S('2027-01-02', 'overload', [En(ex.id, 'lb', reps.map((r) => [10, r, 2]))], { day: 'sat' })];
+      const a = E.recommend(ex, ctx(last([25, 25])));
+      t.ok(a.flags.includes('bigJump') && a.flags.includes('stepLoad'), 'bigJump + stepLoad');
+      t.eq([a.setWeights, a.targetReps], [[15, 10], [15, 25]], '25/25 (원래 상단) → 첫 세트만 15lb, 나머지 25회');
+      const held = E.recommend(ex, ctx(last([25, 24])));
+      t.eq([held.weight, held.setWeights], [10, undefined], '25/24 → 상단 미달이라 유지');
+      const one = { ...ex, sets: 1 };
+      const b = E.recommend(one, ctx(last([25])));
+      t.eq(b.weight, 10, '1세트: 25회는 유지 (나눌 세트가 없음)');
+      t.includes(b.reason, '27회', '1세트는 상단+2 = 27회 안내');
+      const c = E.recommend(one, ctx(last([27])));
+      t.eq([c.weight, c.setWeights], [15, undefined], '1세트: 27회 → 15lb');
     },
   },
   {
@@ -430,8 +435,10 @@ export const cases = [
       t.eq(E.plateBreakdown(hack, 180, { lb: [40, 25, 10, 5] }).plates, [40, 40, 10], '설정한 원판 목록 사용');
       const tbar = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-tbar');
       t.eq([E.plateBreakdown(tbar, 75).sides, E.plateBreakdown(tbar, 75).plates], [1, [45, 25, 5]], 'T바는 한쪽에만');
-      const old = E.migrate({ ...E.createInitialState(), settings: { ...E.DEFAULT_SETTINGS, plates: { lb: [40, 25, 10, 5] } } });
-      t.eq(old.settings.plates.lb, [45, 25, 10, 5], '이전 기본값 40lb → 45lb로 교체');
+      const old = E.migrate({ ...E.createInitialState(), schemaVersion: 1, settings: { ...E.DEFAULT_SETTINGS, plates: { lb: [40, 25, 10, 5] } } });
+      t.eq(old.settings.plates.lb, [45, 25, 10, 5], 'v1 데이터의 이전 기본값 40lb → 45lb로 교체');
+      const mine = E.migrate({ ...E.createInitialState(), settings: { ...E.DEFAULT_SETTINGS, plates: { lb: [40, 25, 10, 5] } } });
+      t.eq(mine.settings.plates.lb, [40, 25, 10, 5], 'v2에서 직접 고른 40lb는 그대로');
       t.eq(E.plateBreakdown(E.resolveExercise(E.DEFAULT_ROUTINE, 'mon-neutral-lat'), 100), null, 'stack machine → none');
       t.includes(E.loadGuide(smith), '원판 양쪽 합계', 'smith guide');
       t.includes(E.loadGuide(E.resolveExercise(E.DEFAULT_ROUTINE, 'alt-incline-db-press')), '덤벨 1개', 'db guide');
@@ -447,10 +454,12 @@ export const cases = [
       const R = (sets, extra) => E.recommend(ex, { phase: 'overload', painLogs: [], date: '2027-01-15', sessions: [S('2027-01-08', 'overload', [En(ex.id, 'lb', sets, extra)], { day: 'thu' })] });
       const sl = { rec: { flags: ['stepLoad'] } };
       const a = R([[30, 17, 2], [30, 17, 2], [30, 17, 2]]);
-      t.eq([a.setWeights, a.targetReps], [[35, 30, 30], [10, 17, 17]], '30→35 (+17%): 첫 세트만');
+      t.eq([a.setWeights, a.targetReps], [[35, 30, 30], [10, 15, 15]], '30→35 (+17%): 첫 세트만, 가벼운 세트는 상단 15');
       t.includes(E.recWeightLabel(a, 'lb'), '35lb×1세트 + 30lb×2세트', 'label');
+      const at = R([[30, 15, 2], [30, 15, 2], [30, 15, 2]]);
+      t.eq(at.setWeights, [35, 30, 30], '원래 상단 15/15/15만 채워도 시작');
       const b = R([[35, 11, 2], [30, 17, 2], [30, 16, 2]], sl);
-      t.eq([b.setWeights, b.targetReps], [[35, 35, 30], [11, 10, 16]], '35×11 성공 → 앞 2세트');
+      t.eq([b.setWeights, b.targetReps], [[35, 35, 30], [11, 10, 15]], '35×11 성공 → 앞 2세트');
       const c = R([[35, 9, 2], [30, 17, 2], [30, 17, 2]], sl);
       t.eq([c.setWeights, c.flags.includes('hold')], [[35, 30, 30], true], '35×9 → 같은 배분');
       const d = R([[35, 12, 2], [35, 10, 2], [30, 17, 2]], sl);
@@ -461,18 +470,28 @@ export const cases = [
     },
   },
   {
-    id: '29f', name: '선택 운동 (토르소 로테이션 · 앱도미널): 주간 목표 제외, 기존 데이터에 추가',
+    id: '29f', name: '선택 운동 (앱도미널 크런치 → 토르소 로테이션): 주간 목표 제외, 기존 데이터에 추가·순서 교체',
     run(E, t) {
       const tg = E.weeklyTargets(E.DEFAULT_ROUTINE);
       t.eq(Object.values(tg).reduce((a, b) => a + b, 0), 104, '주간 목표 104 그대로');
-      t.eq(E.dayExercises(E.DEFAULT_ROUTINE, 'extra').map((e) => e.id), ['extra-torso-rotation', 'extra-ab-crunch'], 'extras');
+      t.eq(E.dayExercises(E.DEFAULT_ROUTINE, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '크런치 먼저, 토르소 뒤');
+      const torso = E.resolveExercise(E.DEFAULT_ROUTINE, 'extra-torso-rotation');
+      t.ok(torso.cue.startsWith('가볍게, 고반복'), '토르소 메모: 가볍게, 고반복');
       t.ok(!E.TRAINING_DAYS.some((d) => E.sessionPlan(E.DEFAULT_ROUTINE, d, E.DEFAULT_SETTINGS, 1).some((e) => e.day === 'extra')), '기본 세션엔 없음');
       const old = E.createInitialState();
+      old.schemaVersion = 1;
       delete old.routine.days.extra;
       old.routine.exercises = old.routine.exercises.filter((e) => e.day !== 'extra');
       const m = E.migrate(old);
-      t.eq(E.dayExercises(m.routine, 'extra').length, 2, '마이그레이션으로 추가');
+      t.eq(E.dayExercises(m.routine, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], 'v1 데이터에 추가');
       t.ok(E.isPerSideReps(E.resolveExercise(m.routine, 'extra-torso-rotation')), '토르소 로테이션은 좌우 각각');
+      const v1 = E.createInitialState();
+      v1.schemaVersion = 1;
+      const [cr, to] = ['extra-ab-crunch', 'extra-torso-rotation'].map((id) => E.findExercise(v1.routine, id));
+      [cr.order, to.order, to.cue] = [2, 1, '골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽'];
+      const m2 = E.migrate(v1);
+      t.eq(E.dayExercises(m2.routine, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '이전 순서(토르소 먼저) → 교체');
+      t.ok(E.findExercise(m2.routine, 'extra-torso-rotation').cue.startsWith('가볍게, 고반복'), '이전 메모 → 새 메모');
     },
   },
   {
@@ -588,6 +607,111 @@ export const cases = [
       const out = E.sessionSummary(c, [p, c], r);
       t.eq(out.map((x) => x.status), ['pr', 'down', 'same', 'first'], 'statuses');
       t.includes(out[0].before, '70', 'previous sets shown');
+    },
+  },
+  {
+    id: '31', name: '나눠서 올리기 중 (35×1 + 30×2) 가벼운 세트 반복이 줄어도 정체·하락 아님',
+    run(E, t) {
+      const R = E.DEFAULT_ROUTINE;
+      const ex = E.resolveExercise(R, 'thu-pec-deck');
+      const sl = { rec: { flags: ['stepLoad'] } };
+      const thu = (date, sets, extra) => S(date, 'overload', [En(ex.id, 'lb', sets, extra)], { day: 'thu' });
+      const sessions = [
+        thu('2027-01-07', [[30, 15, 2], [30, 15, 2], [30, 15, 2]]),
+        thu('2027-01-14', [[35, 10, 2], [30, 15, 2], [30, 15, 2]], sl),
+        thu('2027-01-21', [[35, 10, 2], [30, 14, 2], [30, 13, 2]], sl),
+        thu('2027-01-28', [[35, 10, 2], [30, 12, 2], [30, 12, 2]], sl),
+      ];
+      const series = E.progressSeries(ex, sessions);
+      t.eq(series.length, 1, '나눠서 올린 3회는 비교 대상에서 제외');
+      t.eq([E.isDeclining(series), E.isStalled(series)], [false, false], '하락·정체 아님');
+      const flags = E.diagnose(R, sessions, { date: '2027-01-29' });
+      t.ok(!flags.some((f) => (f.exerciseIds || []).includes(ex.id)), '진단 플래그 없음');
+      const sum = E.sessionSummary(sessions[3], sessions, R);
+      t.eq(sum[0].status, 'step', '세션 요약: 하락 대신 나눠서 올리는 중');
+      const plain = sessions.map((s) => ({ ...s, entries: s.entries.map((e) => ({ ...e, rec: null })) }));
+      t.eq(E.progressSeries(ex, plain).length, 4, '일반 기록(같은 무게)은 그대로 비교');
+      const done = [...sessions, thu('2027-02-04', [[35, 10, 2], [35, 10, 2], [35, 10, 2]])];
+      t.eq(E.progressSeries(ex, done).length, 2, '전부 35lb로 옮긴 뒤부터 다시 비교');
+    },
+  },
+  {
+    id: '32', name: '스키마 v2: 마이그레이션 여러 번 실행해도 결과 같음 · 기록 방식 필드 채움 · v3 거부',
+    run(E, t) {
+      const v1 = E.createInitialState();
+      v1.schemaVersion = 1;
+      for (const e of v1.routine.exercises) {
+        for (const it of [e, ...(e.alternatives || [])]) { delete it.loadMode; delete it.plateSides; it.perSide = !!it.perSide && e.id === 'fri-bulgarian'; }
+      }
+      v1.settings.plates = { ...v1.settings.plates, lb: [40, 25, 10, 5] };
+      const m1 = E.migrate(v1);
+      t.eq(m1.schemaVersion, 2, 'v1 → v2');
+      t.eq(JSON.stringify(E.migrate(m1)), JSON.stringify(m1), 'migrate(migrate(x)) = migrate(x)');
+      t.eq(JSON.stringify(E.migrate(E.migrate(m1))), JSON.stringify(m1), '세 번째도 같음');
+      const f = (id) => { const x = E.resolveExercise(m1.routine, id); return [x.loadMode, x.plateSides, x.perSide]; };
+      t.eq(f('mon-incline-smith'), ['plates', 2, false], '스미스: 원판 양쪽');
+      t.eq(f('thu-tbar'), ['plates', 1, false], 'T바: 원판 한쪽');
+      t.eq(f('mon-cuff-lateral'), ['oneSide', 0, true], '커프 레터럴: 한쪽 (이전 데이터 perSide:false → 이름으로 채움)');
+      t.eq(f('alt-incline-db-press'), ['dumbbell', 0, false], '대체 종목도 채움');
+      t.eq(f('mon-neutral-lat'), ['stack', 0, false], '스택 머신');
+      t.eq(m1.settings.plates.lb, [45, 25, 10, 5], '원판 40 → 45 (v1만)');
+      E.findExercise(m1.routine, 'mon-cuff-lateral').perSide = false;
+      t.eq(E.migrate(m1).routine.exercises.find((e) => e.id === 'mon-cuff-lateral').perSide, false, 'v2에서 직접 끈 값은 다시 켜지지 않음');
+      const fresh = E.createInitialState();
+      t.eq(JSON.stringify(E.migrate(fresh)), JSON.stringify(fresh), '새 v2 데이터는 그대로');
+      let err = '';
+      try { E.migrate({ ...fresh, schemaVersion: 3 }); } catch (e) { err = e.message; }
+      t.includes(err, 'v3', '더 높은 버전 백업은 거부');
+    },
+  },
+  {
+    id: '33', name: '기록 방식·한쪽씩·원판 종류는 이름이 아니라 종목 필드를 따름',
+    run(E, t) {
+      const R = E.DEFAULT_ROUTINE;
+      const lat = { ...E.resolveExercise(R, 'mon-neutral-lat'), name: '스미스 바벨 랫풀다운' };
+      t.eq([E.plateBreakdown(lat, 100), E.minPlateStep(lat), E.loadGuide(lat)], [null, null, ''], '이름에 스미스·바벨이 있어도 스택 필드면 원판 아님');
+      const smith = { ...E.resolveExercise(R, 'mon-incline-smith'), name: '인클라인 프레스' };
+      t.includes(E.loadGuide(smith), '원판 양쪽 합계', '이름에 스미스가 없어도 원판 필드면 원판');
+      const curl = { ...E.resolveExercise(R, 'fri-seated-curl'), name: '원암 레그 컬', perSide: false };
+      t.eq(E.isPerSideReps(curl), false, '이름에 원암이 있어도 perSide:false면 양쪽');
+      const curl2 = { ...curl, perSide: true };
+      t.eq([E.isPerSideReps(curl2), E.loadGuide(curl2)], [true, '표시 무게 · 횟수는 한쪽 기준 (약한 쪽)'], 'perSide 필드면 한쪽씩');
+      t.ok(E.restSecondsFor(curl2, E.DEFAULT_SETTINGS, false) < E.restSecondsFor(curl, E.DEFAULT_SETTINGS, false), '휴식도 필드 기준');
+      const inf = (n, c) => { const x = E.inferLoadFields(n, c); return [x.loadMode, x.plateSides, x.perSide]; };
+      t.eq(inf('원암 케이블 로우'), ['oneSide', 0, true], '새 종목 추천: 원암');
+      t.eq(inf('바벨 컬'), ['plates', 2, false], '새 종목 추천: 바벨');
+      t.eq(inf('덤벨 컬'), ['dumbbell', 0, false], '새 종목 추천: 덤벨');
+      t.eq(inf('레그 컬'), ['stack', 0, false], '새 종목 추천: 머신');
+      t.eq(inf('풀업', 'bodyweight'), ['none', 0, false], '새 종목 추천: 맨몸');
+    },
+  },
+  {
+    id: '34', name: '이번 바퀴를 디로드로: 누른 날부터만 적용 · 진단 문구는 세션 이름',
+    run(E, t) {
+      const mk = (date, day) => ({ id: date + day, date, templateDay: day, status: 'done', entries: [] });
+      const st = { ...E.DEFAULT_SETTINGS, weekOffset: 2, cycleOverrides: { 0: { mode: 'deload', block: 1, week: 3, from: '2026-12-17' } } };
+      const two = [mk('2026-12-14', 'mon'), mk('2026-12-15', 'tue')];
+      t.eq(E.rotationState(two, { ...st, cycleOverrides: {} }, '2026-12-17').phase, 'overload', '설정 전: W3 overload');
+      t.eq(E.rotationState(two, st, '2026-12-16').phase, 'overload', '누르기 전날은 그대로');
+      const r = E.rotationState(two, st, '2026-12-17');
+      t.eq([r.phase, r.examMode, r.week], ['deload', 'deload', 3], '누른 날부터 디로드');
+      const tagged = [...two, mk('2026-12-17', 'thu')].map((s) => ({ ...s }));
+      E.recomputeSessionBlocks(tagged, st);
+      t.eq(tagged.map((s) => s.phase), ['overload', 'overload', 'deload'], '이미 한 세션은 overload 유지');
+      const next = E.rotationState([...two, mk('2026-12-17', 'thu'), mk('2026-12-18', 'fri'), mk('2026-12-19', 'sat')], st, '2026-12-21');
+      t.eq([next.phase, next.week], ['overload', 4], '다음 바퀴는 원래대로');
+
+      const five = (w, r) => Array.from({ length: 5 }, () => [w, r, 1]);
+      const ss = ['2026-12-24', '2026-12-31', '2027-01-07', '2027-01-14'].map((d) => S(d, 'overload', [En('thu-machine-lateral', 'lb', five(50, 12))], { day: 'thu' }));
+      ss.push(S('2027-01-09', 'overload', [En('sat-lying-lateral', 'lb', [[20, 14, 1], [20, 14, 1], [20, 14, 1], [20, 14, 1]])], { day: 'sat' }));
+      ss.push(S('2027-01-16', 'overload', [En('sat-lying-lateral', 'lb', [[20, 15, 1], [20, 14, 1], [20, 14, 1], [20, 14, 1]])], { day: 'sat' }));
+      const msg = E.diagnose(E.DEFAULT_ROUTINE, ss, { date: '2027-01-17' }).find((f) => f.type === 'sitA').message;
+      t.ok(msg.includes('Aesthetics') && msg.includes('Upper B'), '세션 이름 사용');
+      t.ok(!/[월화수목금토일]요일/.test(msg), '요일 이름 없음');
+      const custom = E.clone(E.DEFAULT_ROUTINE);
+      custom.days.thu.title = 'Push';
+      t.includes(E.diagnose(custom, ss, { date: '2027-01-17' }).find((f) => f.type === 'sitA').message, 'Push', '세션 이름을 바꾸면 따라감');
+      t.ok(!JSON.stringify(E.DEFAULT_ROUTINE).match(/[월화수목금토일]요일/), '기본 루틴 메모에도 요일 없음');
     },
   },
 ];

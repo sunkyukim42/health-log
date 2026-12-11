@@ -145,7 +145,8 @@ svg text { fill: var(--muted); font-size: 10px; }
 <div id="toast"></div>
 
 <script type="module">
-import * as E from './engine.js';
+import * as E from './engine.js?v=__BUILD__';
+const BUILD = '__BUILD__';
 
 const KEY = 'hr:state';
 const TIMER_KEY = 'hr:timer';
@@ -295,6 +296,15 @@ function makeEntry(ex, ctx, mode) {
 
 const rotNow = (d = today()) => E.rotationState(S.sessions, S.settings, d);
 const dayTitle = (k) => esc(S.routine.days[k].title);
+
+// Exam-week switch for the current cycle; hidden on the scheduled deload week.
+function deloadButton(info) {
+  const on = E.overrideMode(S.settings, info.idx) === 'deload';
+  if (!on && info.phase === 'deload') return '';
+  const from = S.settings.cycleOverrides?.[info.idx]?.from;
+  return `<div class="row" style="margin-top:8px"><span class="muted small grow">${on ? `디로드로 바꾼 바퀴${from ? ` (${from.slice(5)}부터)` : ''}` : '시험·바쁜 주면 이번 바퀴만 디로드로'}</span>
+    <button class="sm" data-a="cycleDeload">${on ? '디로드 해제' : '이번 바퀴를 디로드로'}</button></div>`;
+}
 
 function startSession(day) {
   if (activeSession()) return toast('진행 중인 세션이 있어요');
@@ -515,7 +525,8 @@ function renderToday() {
     const order = E.cycleSessions(info.idx, S.settings).map((k) => `<span class="${info.done.includes(k) ? 'muted' : ''}">${info.done.includes(k) ? '✓ ' : ''}${dayTitle(k)}</span>`).join(' → ');
     html += `<div class="card"><div class="row between"><b>이번 바퀴 · W${info.week}</b><span class="muted small">요일 무관, 순서대로</span></div>
       <div style="margin-top:4px">${order}</div>
-      <div class="muted small">Lower A · Aesthetics 다음 날은 휴식 · 계획에 없던 쉬는 날도 휴식으로 침 · 빠지면 그 세션부터 이어서</div></div>`;
+      <div class="muted small">Lower A · Aesthetics 다음 날은 휴식 · 계획에 없던 쉬는 날도 휴식으로 침 · 빠지면 그 세션부터 이어서</div>
+      ${deloadButton(info)}</div>`;
   }
   const pickLabel = (k) => (rot ? '' : `${E.DAY_LABEL[k]} `) + dayTitle(k);
   const pickKeys = rot ? [...E.ROTATION, 'wed'] : E.DAY_KEYS.slice(1).concat('sun');
@@ -720,6 +731,7 @@ function renderDash() {
       <div class="days">${need.map((k) => `<div class="${info.done.includes(k) ? 'ok' : ''} ${k === info.next ? 'today' : ''}"><span class="small">${dayTitle(k)}</span><br>${info.done.includes(k) ? '✓' : k === info.next ? '다음' : '·'}</div>`).join('')}</div>
       <div class="row" style="margin-top:8px"><span>세션 ${info.done.length}/${need.length} · 남은 ${info.upcoming.length}</span></div>
       <div class="row" style="margin-top:4px">${cardioLine}</div>
+      ${deloadButton(info)}
       <div class="field"><label>시험·바쁜 바퀴 (이번 바퀴)</label><select data-c="cycleOverride">
         <option value="">없음</option><option value="deload" ${ov === 'deload' ? 'selected' : ''}>디로드로 대체</option><option value="skipSat" ${ov === 'skipSat' ? 'selected' : ''}>Aesthetics 생략 (4세션)</option></select></div>
     </div>`;
@@ -954,6 +966,7 @@ function renderSettings() {
   <div class="card"><h2>데이터</h2>
     <div class="row between"><span>블록 전 기록 ${preCount}개</span><button class="sm danger" data-a="delPre" ${preCount ? '' : 'disabled'}>블록 전 기록 삭제</button></div>
     <div class="row" style="margin-top:8px"><button class="sm" data-a="showOnboard">사용 안내 다시 보기</button><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none" href="?test">엔진 테스트 실행</a></div>
+    <div class="muted small" style="margin-top:6px">앱 버전 ${esc(BUILD)} · 데이터 스키마 v${E.SCHEMA_VERSION}</div>
     <div style="margin-top:12px">${ui.resetStep === 0 ? '<button class="danger" data-a="reset1">데이터 초기화</button>' : `<div class="bad-line">모든 기록·설정이 지워집니다. 먼저 JSON 백업을 권장해요.</div><div class="row"><button class="danger" data-a="reset2">정말 초기화</button><button data-a="reset0">취소</button></div>`}</div>
     <div class="muted" style="margin-top:8px">schema v${S.schemaVersion} · 루틴 ${S.routine.version}</div>
   </div>`;
@@ -1014,7 +1027,7 @@ function renderModal() {
         <div class="row" style="margin-top:12px"><button class="primary grow" data-a="finishSave">저장하고 종료</button><button data-a="closeModal">계속 운동</button></div>`;
     }
   } else if (m.type === 'summary') {
-    const L = { pr: ['🏆 PR', 'good'], up: ['▲ 진전', 'good'], same: ['= 유지', ''], down: ['▼ 하락', 'bad'], first: ['첫 기록', ''], deload: ['디로드', ''] };
+    const L = { pr: ['🏆 PR', 'good'], up: ['▲ 진전', 'good'], same: ['= 유지', ''], down: ['▼ 하락', 'bad'], first: ['첫 기록', ''], deload: ['디로드', ''], step: ['나눠서 올리는 중', ''] };
     const count = (k) => m.items.filter((x) => x.status === k).length;
     h = `<h2>세션 요약</h2>
       <div class="row" style="margin-bottom:8px">${count('pr') ? `<span class="badge good">PR ${count('pr')}</span>` : ''}<span class="badge good">진전 ${count('up') + count('pr')}</span><span class="badge">유지 ${count('same')}</span>${count('down') ? `<span class="badge bad">하락 ${count('down')}</span>` : ''}</div>
@@ -1051,13 +1064,16 @@ function renderModal() {
         <div><label>분류</label><select id="eCat">${['compound', 'isolation', 'bodyweight', 'timed'].map((c) => `<option value="${c}" ${e.category === c ? 'selected' : ''}>${{ compound: '복합', isolation: '고립', bodyweight: '맨몸', timed: '시간' }[c]}</option>`).join('')}</select></div>
         <div><label>부위</label><select id="eMuscle">${E.MUSCLE_ORDER.map((k) => `<option value="${k}" ${e.muscle === k ? 'selected' : ''}>${E.MUSCLE_LABEL[k]}</option>`).join('')}</select></div>
         <div><label>슈퍼세트 그룹</label><input id="eSS" value="${esc(e.supersetGroup || '')}" placeholder="예: mon-ss"></div>
+        <div><label>기록 방식</label><select id="eLoadMode">${m.isNew ? '<option value="">자동 (이름으로 추천)</option>' : ''}${Object.entries(E.LOAD_MODES).map(([k, l]) => `<option value="${k}" ${!m.isNew && e.loadMode === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div><label>원판 끼우는 쪽</label><select id="ePlateSides">${m.isNew ? '<option value="">자동</option>' : ''}${[[2, '양쪽'], [1, '한쪽'], [0, '해당 없음']].map(([k, l]) => `<option value="${k}" ${!m.isNew && (e.plateSides || 0) === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
       </div>
+      <div class="field"><label class="chk"><input type="checkbox" id="ePerSide" ${e.perSide ? 'checked' : ''}> 한쪽씩 (횟수는 약한 쪽 기준)</label>${m.isNew ? '<div class="muted small">새 종목은 기록 방식이 자동이면 이름으로 추천해 채워요. 한쪽씩도 이름에 원암·한 팔 등이 있으면 켜져요.</div>' : ''}</div>
       <div class="grid2"><label class="chk"><input type="checkbox" id="eStrict" ${e.strictProgression ? 'checked' : ''}> 엄격 진행 (2회 연속)</label><label class="chk"><input type="checkbox" id="ePartials" ${e.partialsAllowed ? 'checked' : ''}> 부분반복 허용</label>
       <label class="chk"><input type="checkbox" id="eCable" ${e.cable ? 'checked' : ''}> 케이블</label><label class="chk"><input type="checkbox" id="eWarm" ${e.warmup ? 'checked' : ''}> 워밍업 힌트</label>
       <label class="chk"><input type="checkbox" id="eBench" ${e.benchmark ? 'checked' : ''}> 기준 종목</label></div>
       <div class="field"><label>큐잉 메모</label><input id="eCue" value="${esc(e.cue || '')}"></div>
       <div class="field"><label>대체 종목 (한 줄에 하나: 이름 | 단위 | 증량, 위가 1순위)</label><textarea id="eAlts">${esc(alts)}</textarea></div>
-      <div class="muted">단위를 바꾸면 이전 단위 기록과 비교하지 않고 시작 무게 찾기부터 다시 시작해요.</div>
+      <div class="muted">단위를 바꾸면 이전 기록은 새 단위로 환산해 이어가요 (비교는 환산값 기준). 새 대체 종목의 기록 방식은 이름으로 추천해 채우고, 종목 편집에서 바꿀 수 있어요.</div>
       <div class="row" style="margin-top:12px"><button class="primary grow" data-a="exSave">저장</button>${m.isNew ? '' : '<button class="danger" data-a="exDelete">삭제</button>'}<button data-a="closeModal">취소</button></div>`;
   }
   el.innerHTML = `<div class="sheet">${h}</div>`;
@@ -1411,7 +1427,7 @@ const actions = {
     if (!ml || !pd) return;
     ml.order = pd.order - 0.5;
     normalizeOrder('thu');
-    toast('목요일: 머신 레터럴을 펙덱 앞으로 옮겼어요');
+    toast(`${dayTitle('thu')}: 머신 레터럴을 펙덱 앞으로 옮겼어요`);
     commit();
   },
   applySitC() {
@@ -1469,6 +1485,18 @@ const actions = {
   weekOffset(el) { S.settings.weekOffset += +el.dataset.d; E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
   pickNext(el) { ui.pickDay = el.dataset.day; render(); },
   injuryFree(el) { S.settings.injuryFreeBlocks = Math.max(0, S.settings.injuryFreeBlocks + +el.dataset.d); commit(); },
+  cycleDeload() {
+    const r = rotNow();
+    if (E.overrideMode(S.settings, r.idx) === 'deload') {
+      delete S.settings.cycleOverrides[r.idx];
+      toast('이번 바퀴 디로드 해제');
+    } else {
+      S.settings.cycleOverrides[r.idx] = { mode: 'deload', block: r.block, week: r.week, from: today() };
+      toast('오늘부터 이번 바퀴는 디로드 (세트 절반·중량 85~90%). 이미 한 세션은 그대로 둬요');
+    }
+    E.recomputeSessionBlocks(S.sessions, S.settings);
+    commit();
+  },
   delOverride(el) { delete S.settings.cycleOverrides[el.dataset.i]; E.recomputeSessionBlocks(S.sessions, S.settings); commit(); },
   testBeep() { unlockAudio(); setTimeout(beep, 50); },
   editDay(el) { ui.editDay = el.dataset.d; render(); },
@@ -1485,6 +1513,7 @@ const actions = {
     const ex = el.dataset.id ? E.clone(E.findExercise(S.routine, el.dataset.id)) : {
       id: `custom-${uid()}`, day: ui.editDay, order: 99, name: '', sets: 3, repRange: [8, 12], category: 'isolation', muscle: 'chest',
       unit: 'lb', increment: 5, strictProgression: false, partialsAllowed: false, cue: '', setupNote: '', alternatives: [],
+      perSide: false,
     };
     ui.modal = { type: 'exEdit', ex, isNew: !el.dataset.id };
     renderModal();
@@ -1512,12 +1541,20 @@ const actions = {
     e.warmup = g('#eWarm').checked;
     e.benchmark = g('#eBench').checked;
     e.cue = g('#eCue').value;
+    const inf = E.inferLoadFields(e.name, e.category);
+    const mode = g('#eLoadMode').value;
+    const sides = g('#ePlateSides').value;
+    e.loadMode = e.category === 'bodyweight' ? 'none' : mode || inf.loadMode;
+    e.plateSides = e.loadMode === 'plates' ? (sides === '' ? inf.plateSides || 2 : +sides) : 0;
+    e.perSide = g('#ePerSide').checked || (ui.modal.isNew && !mode && inf.perSide);
     const lines = g('#eAlts').value.split('\n').map((l) => l.trim()).filter(Boolean);
     const old = e.alternatives || [];
     e.alternatives = lines.map((l, i) => {
       const [name, unit, inc] = l.split('|').map((x) => x && x.trim());
-      const prev = old.find((a) => a.name === name) || old[i];
-      return { ...(prev || {}), id: prev?.id || `alt-${uid()}`, name, rank: Math.min(2, i + 1), unit: unit === 'kg' ? 'kg' : 'lb', increment: num(inc) || 5 };
+      const same = old.find((a) => a.name === name);
+      const prev = same || old[i];
+      const load = same && same.loadMode !== undefined ? {} : E.inferLoadFields(name, e.category);
+      return { ...(prev || {}), ...load, id: prev?.id || `alt-${uid()}`, name, rank: Math.min(2, i + 1), unit: unit === 'kg' ? 'kg' : 'lb', increment: num(inc) || 5 };
     });
     if (e.category === 'bodyweight' && !e.bodyweightLevels) e.bodyweightLevels = ['기본', '템포', '어려운 변형'];
     const idx = S.routine.exercises.findIndex((x) => x.id === e.id);
@@ -1623,7 +1660,7 @@ const changes = {
   },
   cycleOverride(el) {
     const r = rotNow();
-    if (el.value) S.settings.cycleOverrides[r.idx] = { mode: el.value, block: r.block, week: r.week };
+    if (el.value) S.settings.cycleOverrides[r.idx] = { mode: el.value, block: r.block, week: r.week, ...(el.value === 'deload' ? { from: today() } : {}) };
     else delete S.settings.cycleOverrides[r.idx];
     E.recomputeSessionBlocks(S.sessions, S.settings);
     commit();
@@ -1717,7 +1754,26 @@ if (new URLSearchParams(location.search).has('test')) {
   if (act) requestWakeLock();
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('./sw.js').catch(() => {});
+  let applying = false;
+  const offerUpdate = (worker) => {
+    if (!worker || !navigator.serviceWorker.controller || $('#updateBar')) return;
+    const bar = document.createElement('div');
+    bar.id = 'updateBar';
+    bar.className = 'banner info';
+    bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:60;display:flex;align-items:center;gap:8px';
+    bar.innerHTML = '<span class="grow">새 버전이 있어요. 기록은 그대로 유지돼요</span><button class="sm primary">업데이트 적용</button>';
+    bar.querySelector('button').onclick = () => { applying = true; saveNow(); worker.postMessage('skipWaiting'); };
+    document.body.appendChild(bar);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (applying) location.reload(); });
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    offerUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') offerUpdate(w); });
+    });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
 }
 </script>
 </body>
