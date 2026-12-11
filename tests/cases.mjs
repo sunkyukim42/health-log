@@ -476,6 +476,16 @@ export const cases = [
     },
   },
   {
+    id: '29g', name: '기구 사용 중이라 뒤로 미룬 날 하단 미만 → 감량 대신 유지',
+    run(E, t) {
+      const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-chest-press');
+      const R = (extra) => E.recommend(ex, { phase: 'overload', painLogs: [], date: '2027-01-15', sessions: [S('2027-01-08', 'overload', [En(ex.id, 'lb', [[100, 7, 2], [100, 7, 2], [100, 6, 2]], extra)], { day: 'thu' })] });
+      t.eq(R().weight, 95, '평소엔 감량 제안');
+      const m = R({ movedLater: true });
+      t.eq([m.weight, m.flags.includes('movedLater')], [100, true], '밀린 날은 유지');
+    },
+  },
+  {
     id: '29d', name: '증량 단위: 스택 시작점 유지 · 양쪽 원판은 최소 원판×2',
     run(E, t) {
       const ext = { ...E.resolveExercise(E.DEFAULT_ROUTINE, 'fri-leg-ext'), increment: 10 };

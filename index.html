@@ -249,7 +249,7 @@ function recFlags(rec) {
 function lastRecords(v, n = 3) {
   return E.getHistory(v.id, v.unit, S.sessions, v.increment).slice(0, n).map((h) => {
     const conv = h.entry.convertedFrom ? ` <span class="muted">(${h.entry.convertedFrom} 기록 환산 · 원래 ${E.doneSets(h.entry.original).map(E.setString).join(' / ')})</span>` : '';
-    return `<div>${h.session.date.slice(5)} ${h.session.phase === 'deload' ? '(디로드) ' : ''}${E.doneSets(h.entry).map(E.setString).join(' / ')}${h.entry.level ? ` · 단계${h.entry.level}` : ''}${conv}</div>`;
+    return `<div>${h.session.date.slice(5)} ${h.session.phase === 'deload' ? '(디로드) ' : ''}${E.doneSets(h.entry).map(E.setString).join(' / ')}${h.entry.level ? ` · 단계${h.entry.level}` : ''}${h.entry.movedLater ? ' · 순서 밀림' : ''}${conv}</div>`;
   }).join('') || '<div>지난 기록 없음</div>';
 }
 
@@ -348,6 +348,20 @@ function setOrderFor(session, group) {
 function defaultRir(entry, si) {
   for (let k = si - 1; k >= 0; k--) if (entry.sets[k].rir != null) return entry.sets[k].rir;
   return entry.rec.rir[1];
+}
+
+function groupOf(session, ei) {
+  const g = groupEntries(session).find((x) => (x.type === 'single' ? [x.i] : [x.a, x.b]).includes(ei));
+  return g ? (g.type === 'single' ? [g.i] : [g.a, g.b]) : [ei];
+}
+
+// Only untouched exercises can move, and only if some required work is still left after them.
+function canMoveLater(ei) {
+  const s = activeSession();
+  if (!s) return false;
+  const ids = groupOf(s, ei);
+  if (ids.some((i) => s.entries[i].sets.some((x) => x.done))) return false;
+  return s.entries.some((en, i) => !ids.includes(i) && !en.optional && en.sets.some((x) => !x.done) && i > Math.max(...ids));
 }
 
 function nextUndone(session) {
@@ -549,6 +563,7 @@ function renderExInfo(en, v, ei) {
   h += `<div class="ex-actions">
     <button class="sm" data-a="toggleInfo" data-e="${ei}">${open ? '접기' : '기록·세팅'}</button>
     ${subs || en.substitutedFor ? `<button class="sm" data-a="subOpen" data-e="${ei}">대체</button>` : ''}
+    ${canMoveLater(ei) ? `<button class="sm" data-a="later" data-e="${ei}">기구 사용 중 → 나중에</button>` : ''}
     <button class="sm" data-a="addSet" data-e="${ei}">세트 +</button>
     <button class="sm" data-a="delSet" data-e="${ei}">세트 −</button>
     ${v.category !== 'bodyweight' ? `<button class="sm" data-a="unitSwap" data-e="${ei}">${en.unit}→${E.otherUnit(en.unit)}</button>` : ''}
@@ -1232,6 +1247,26 @@ const actions = {
   finishPainAdd() { ui.modal.pains.push({ ...ui.modal.pain }); ui.modal.pain = newPain(); renderModal(); },
   finishPainDel(el) { ui.modal.pains.splice(+el.dataset.i, 1); renderModal(); },
   mSev(el) { ui.modal.pain.severity = +el.dataset.n; renderModal(); },
+  later(el) {
+    const s = activeSession();
+    const ei = +el.dataset.e;
+    if (!s || !canMoveLater(ei)) return;
+    const ids = groupOf(s, ei);
+    const moving = ids.map((i) => s.entries[i]);
+    const main = moving.map(view).find((v) => v && (v.category === 'compound' || v.benchmark));
+    if (main && !confirm(`${main.name}은(는) 주요 종목이라 뒤로 밀면 피로 때문에 무게·횟수가 떨어질 수 있어요.\n5분 안쪽이면 기다리면서 휴식하는 게 나아요 (세트 사이 같이 쓰기도 가능).\n그래도 나중에 할까요?`)) return;
+    const rest = s.entries.filter((en) => !moving.includes(en));
+    const firstOptional = rest.findIndex((en) => en.optional);
+    const at = firstOptional < 0 ? rest.length : firstOptional;
+    for (const en of moving) en.movedLater = true;
+    rest.splice(at, 0, ...moving);
+    s.entries = rest;
+    ui.open = {};
+    ui.info = {};
+    const next = nextUndone(s);
+    toast(`${moving.map((en) => view(en)?.name).join(' + ')} → 뒤로. 다음: ${next ? view(s.entries[next.e])?.name : '–'}`, 3000);
+    commit();
+  },
   addExtra(el) {
     const s = activeSession();
     const v = E.resolveExercise(S.routine, el.dataset.id);

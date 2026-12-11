@@ -816,6 +816,12 @@ export function recommend(ex, ctx) {
     });
   }
 
+  if (last.reps[0] < lo && work[0].entry.movedLater) {
+    return out({
+      weight: last.weight, targetReps: Array(planned).fill(lo), flags: [...flags, 'hold', 'movedLater'],
+      reason: `지난번엔 기구가 비지 않아 순서가 밀려서 ${last.reps[0]}회 → 감량 대신 같은 무게로 한 번 더 (원래 순서로)`,
+    });
+  }
   if (last.reps[0] < lo) {
     return out({
       weight: stepBy(last.weight, inc, -1), targetReps: Array(planned).fill(lo),
