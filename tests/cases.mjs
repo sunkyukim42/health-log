@@ -436,6 +436,22 @@ export const cases = [
     },
   },
   {
+    id: '29a', name: '휴식: 한쪽씩 운동은 양쪽 끝난 뒤 더 짧게',
+    run(E, t) {
+      const R = (id) => E.restSecondsFor(E.resolveExercise(E.DEFAULT_ROUTINE, id), E.DEFAULT_SETTINGS, false);
+      t.eq(R('mon-incline-smith'), 150, '복합 150s');
+      t.eq(R('fri-bulgarian'), 105, '불가리안 105s');
+      t.eq(R('thu-one-arm-lat'), 53, '원암 랫풀 53s');
+      t.eq(R('mon-cuff-lateral'), 75, '커프 레터럴 75s');
+      t.eq(R('sat-lying-lateral'), 75, '사이드 라잉 레터럴 75s');
+      t.eq(R('thu-machine-lateral'), 105, '머신 레터럴(양팔) 105s');
+      t.eq(R('alt-seated-db-lateral'), 105, '시티드 덤벨 레터럴(양팔) 105s');
+      t.eq(R('mon-seated-row'), 150, '시티드 로우 150s');
+      const old = E.migrate({ ...E.createInitialState(), settings: { ...E.DEFAULT_SETTINGS, rest: { compound: [120, 180], isolation: [60, 90], lateral: [90, 120], superset: [45, 60] } } });
+      t.eq(old.settings.rest.uniLateral, [60, 90], 'migrate adds new keys');
+    },
+  },
+  {
     id: '30', name: '세션 요약: PR · 진전 · 하락 · 첫 기록',
     run(E, t) {
       const r = E.DEFAULT_ROUTINE;

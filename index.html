@@ -871,7 +871,8 @@ function renderSettings() {
     <div class="muted">시험 주간: ${st.examWeeks.map((e) => `${e.weekStart} ${e.mode === 'deload' ? '디로드' : '토 생략'} <button class="sm ghost" data-a="delExam" data-w="${e.weekStart}">✕</button>`).join(' · ') || '없음'} (대시보드에서 이번 주 설정)</div>
   </div>
   <div class="card"><h2>휴식 타이머 (초, 범위의 중간값으로 시작)</h2>
-    ${[['compound', '복합'], ['isolation', '고립'], ['lateral', '레터럴'], ['superset', '슈퍼세트 교대']].map(([k, l]) => `<div class="row between"><span class="grow">${l}</span><input style="width:80px" type="number" data-c="rest" data-k="${k}" data-i="0" value="${st.rest[k][0]}"><span>~</span><input style="width:80px" type="number" data-c="rest" data-k="${k}" data-i="1" value="${st.rest[k][1]}"></div>`).join('')}
+    <div class="muted small">한쪽씩: 좌우 사이에는 쉬지 않고(불가리안은 숨차면 30~60초), 양쪽 끝난 뒤 타이머 시작</div>
+    ${[['compound', '복합'], ['isolation', '고립'], ['lateral', '레터럴'], ['superset', '슈퍼세트 교대'], ['uniCompound', '한쪽씩 · 복합 (불가리안)'], ['uniIsolation', '한쪽씩 · 고립 (원암 랫풀)'], ['uniLateral', '한쪽씩 · 레터럴']].map(([k, l]) => `<div class="row between"><span class="grow">${l}</span><input style="width:80px" type="number" data-c="rest" data-k="${k}" data-i="0" value="${st.rest[k][0]}"><span>~</span><input style="width:80px" type="number" data-c="rest" data-k="${k}" data-i="1" value="${st.rest[k][1]}"></div>`).join('')}
     <label class="chk"><input type="checkbox" data-c="sound" ${st.sound ? 'checked' : ''}> 소리 (앱이 열려 있을 때만)</label>
     <label class="chk"><input type="checkbox" data-c="keepAwake" ${st.keepAwake ? 'checked' : ''}> 세션 중 화면 켜두기</label>
     <button class="sm" data-a="testBeep">소리 테스트</button>

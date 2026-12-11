@@ -240,7 +240,10 @@ export const DEFAULT_SETTINGS = {
   examWeeks: [],
   skippedDeloads: [],
   blockOverrides: {},
-  rest: { compound: [120, 180], isolation: [60, 90], lateral: [90, 120], superset: [45, 60] },
+  rest: {
+    compound: [120, 180], isolation: [60, 90], lateral: [90, 120], superset: [45, 60],
+    uniCompound: [90, 120], uniIsolation: [45, 60], uniLateral: [60, 90],
+  },
   sound: true,
   keepAwake: true,
   lastBackupAt: null,
@@ -333,9 +336,18 @@ export function sessionPlan(routine, day, settings, block) {
   });
 }
 
+// One-side-at-a-time exercises: the first side already rests while the other works,
+// so the timer after both sides is shorter.
+export function restKeyFor(ex, supersetActive) {
+  if (supersetActive) return 'superset';
+  const kind = ex.restKey === 'lateral' ? 'lateral' : ex.category === 'compound' ? 'compound' : 'isolation';
+  if (!isPerSideReps(ex)) return kind;
+  return { lateral: 'uniLateral', compound: 'uniCompound', isolation: 'uniIsolation' }[kind];
+}
+
 export function restSecondsFor(ex, settings, supersetActive) {
-  const r = settings.rest;
-  const range = supersetActive ? r.superset : ex.restKey === 'lateral' ? r.lateral : ex.category === 'compound' ? r.compound : r.isolation;
+  const key = restKeyFor(ex, supersetActive);
+  const range = settings.rest[key] || DEFAULT_SETTINGS.rest[key];
   return Math.round((range[0] + range[1]) / 2);
 }
 
