@@ -1,6 +1,6 @@
 // Pure logic shared by index.html and Node tests. No DOM access here.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const ROUTINE_VERSION = 'v4';
 export const PAIN_WINDOW_DAYS = 7;
 export const RED_FLAG_WINDOW_DAYS = 14;
@@ -235,10 +235,12 @@ function ex(id, day, order, name, sets, lo, hi, category, muscle, opts = {}) {
     cable: !!opts.cable, restKey: opts.restKey,
     loadMode: opts.loadMode ?? inf.loadMode, perSide: opts.perSide ?? inf.perSide, plateSides: opts.plateSides ?? inf.plateSides,
     alternatives: opts.alts || [], bodyweightLevels: opts.levels,
+    ...(opts.onlyDays ? { onlyDays: [...opts.onlyDays] } : {}),
   };
 }
 
 export const EXTRA_DAY = 'extra';
+const FOREARM_DAYS = ['tue'];
 const EXTRA_CRUNCH_CUE = '팔로 당기지 말고 갈비뼈를 골반 쪽으로 말기. 내릴 때 2초';
 const EXTRA_TORSO_CUE = '가볍게, 고반복. 골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽';
 
@@ -369,7 +371,31 @@ function EXTRA_EXERCISES() {
     ex('extra-torso-rotation', 'extra', 2, '토르소 로테이션 머신', 2, 12, 15, 'isolation', 'abs', {
       perSide: true, loadMode: 'stack', cue: EXTRA_TORSO_CUE,
     }),
+    ...FOREARM_EXTRAS(),
   ];
+}
+
+// Forearm finisher (Lower A only: the next day is rest, and Lower B is followed by Aesthetics' forearm/grip work).
+function FOREARM_EXTRAS() {
+  return [
+    ex('extra-reverse-curl', 'extra', 3, '리버스 컬 (EZ바, 손등 위)', 3, 10, 15, 'isolation', 'forearms', {
+      loadMode: 'stack', restKey: 'superset', onlyDays: FOREARM_DAYS,
+      cue: '바 포함 총 무게로 기록. 12회 가능한 무게. 끝나면 쉬지 말고 바로 핑거 해머컬',
+    }),
+    ex('extra-finger-hammer', 'extra', 4, '핑거 해머컬 (덤벨)', 3, 15, 20, 'isolation', 'forearms', {
+      restKey: 'superset', onlyDays: FOREARM_DAYS,
+      cue: '손가락 마디까지 꽉 쥐고. 타는 느낌이 와도 몇 개 더. 다음 리버스 컬까지 40초',
+    }),
+    ex('extra-reverse-wrist-curl', 'extra', 5, '리버스 리스트컬 (엄지 빼고)', 2, 15, 20, 'isolation', 'forearms', {
+      loadMode: 'stack', restKey: 'superset', onlyDays: FOREARM_DAYS,
+      cue: '엄지 빼고 잡기. 무게 욕심 내지 말고 끝까지 젖히기. 팔꿈치가 찌릿하면 그날은 중단',
+    }),
+  ];
+}
+
+// Optional finishers offered after a session of this template day.
+export function extrasFor(routine, day) {
+  return dayExercises(routine, EXTRA_DAY).filter((x) => !x.onlyDays?.length || x.onlyDays.includes(day));
 }
 
 export const MUSCLE_LABEL = {
@@ -451,6 +477,13 @@ const MIGRATIONS = {
     s.schemaVersion = 2;
     return s;
   },
+  // v2 → v3: forearm finishers for Lower A.
+  2: (s) => {
+    const r = s.routine;
+    if (r?.exercises) for (const e of FOREARM_EXTRAS()) if (!findExercise(r, e.id)) r.exercises.push(e);
+    s.schemaVersion = 3;
+    return s;
+  },
 };
 
 export function migrate(raw) {
@@ -528,7 +561,7 @@ export function sessionPlan(routine, day, settings, block) {
 // One-side-at-a-time exercises: the first side already rests while the other works,
 // so the timer after both sides is shorter.
 export function restKeyFor(ex, supersetActive) {
-  if (supersetActive) return 'superset';
+  if (supersetActive || ex.restKey === 'superset') return 'superset';
   const kind = ex.restKey === 'lateral' ? 'lateral' : ex.category === 'compound' ? 'compound' : 'isolation';
   if (!isPerSideReps(ex)) return kind;
   return { lateral: 'uniLateral', compound: 'uniCompound', isolation: 'uniIsolation' }[kind];

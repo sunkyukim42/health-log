@@ -674,7 +674,7 @@ function renderSession(session) {
     if (isOpen) html += order.map((o) => setRow(session, o, cur && cur.e === o.e && cur.s === o.s)).join('');
     html += `</section>`;
   }
-  const extras = E.dayExercises(S.routine, E.EXTRA_DAY).filter((x) => !session.entries.some((en) => en.exerciseId === x.id));
+  const extras = E.extrasFor(S.routine, session.templateDay).filter((x) => !session.entries.some((en) => en.exerciseId === x.id));
   if (extras.length && session.phase !== 'deload') {
     const ctx = ctxFor(session.date, session.phase);
     html += `<div class="card"><b>시간 여유 있으면 (선택)</b> <span class="muted small">안 해도 진행에 영향 없음</span>
@@ -683,7 +683,8 @@ function renderSession(session) {
         const line = r.mode === 'startFinder' ? '시작 무게 찾기' : `${E.recWeightLabel(r, x.unit)} · ${r.targetReps.join('/')}회`;
         return `<div class="list-item row between"><span class="grow"><b>${esc(x.name)}</b> <span class="muted">${r.sets}×${x.repRange[0]}–${x.repRange[1]}${E.isPerSideReps(x) ? '/측' : ''}</span><br><span class="muted small">${line}</span></span><button class="sm" data-a="addExtra" data-id="${esc(x.id)}">+ 추가</button></div>`;
       }).join('')}
-      ${['tue', 'fri'].includes(session.templateDay) ? '<div class="muted small">오늘은 이미 복근 운동이 있어요. 하더라도 1~2세트만</div>' : ''}</div>`;
+      ${['tue', 'fri'].includes(session.templateDay) ? '<div class="muted small">오늘은 이미 복근 운동이 있어요. 하더라도 1~2세트만</div>' : ''}
+      ${extras.some((x) => x.muscle === 'forearms') ? '<div class="muted small">전완: 리버스 컬 → 바로 핑거 해머컬 (40초 쉬고 반복) → 리버스 리스트컬. 주 1회 Lower A 날만 (다음 날 휴식). 팔꿈치가 찌릿하면 중단</div>' : ''}</div>`;
   }
   html += `<div class="row"><button class="primary grow" data-a="finishOpen">세션 종료</button><button class="danger" data-a="abandon">버리기</button></div>`;
   return html;

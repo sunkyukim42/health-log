@@ -474,7 +474,7 @@ export const cases = [
     run(E, t) {
       const tg = E.weeklyTargets(E.DEFAULT_ROUTINE);
       t.eq(Object.values(tg).reduce((a, b) => a + b, 0), 104, '주간 목표 104 그대로');
-      t.eq(E.dayExercises(E.DEFAULT_ROUTINE, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '크런치 먼저, 토르소 뒤');
+      t.eq(E.extrasFor(E.DEFAULT_ROUTINE, 'mon').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '크런치 먼저, 토르소 뒤');
       const torso = E.resolveExercise(E.DEFAULT_ROUTINE, 'extra-torso-rotation');
       t.ok(torso.cue.startsWith('가볍게, 고반복'), '토르소 메모: 가볍게, 고반복');
       t.ok(!E.TRAINING_DAYS.some((d) => E.sessionPlan(E.DEFAULT_ROUTINE, d, E.DEFAULT_SETTINGS, 1).some((e) => e.day === 'extra')), '기본 세션엔 없음');
@@ -483,14 +483,14 @@ export const cases = [
       delete old.routine.days.extra;
       old.routine.exercises = old.routine.exercises.filter((e) => e.day !== 'extra');
       const m = E.migrate(old);
-      t.eq(E.dayExercises(m.routine, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], 'v1 데이터에 추가');
+      t.eq(E.extrasFor(m.routine, 'mon').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], 'v1 데이터에 추가');
       t.ok(E.isPerSideReps(E.resolveExercise(m.routine, 'extra-torso-rotation')), '토르소 로테이션은 좌우 각각');
       const v1 = E.createInitialState();
       v1.schemaVersion = 1;
       const [cr, to] = ['extra-ab-crunch', 'extra-torso-rotation'].map((id) => E.findExercise(v1.routine, id));
       [cr.order, to.order, to.cue] = [2, 1, '골반·무릎 고정, 천천히 돌리고 끝에서 1초. 반동 금지. 좌우 각각, 횟수는 약한 쪽'];
       const m2 = E.migrate(v1);
-      t.eq(E.dayExercises(m2.routine, 'extra').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '이전 순서(토르소 먼저) → 교체');
+      t.eq(E.extrasFor(m2.routine, 'mon').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation'], '이전 순서(토르소 먼저) → 교체');
       t.ok(E.findExercise(m2.routine, 'extra-torso-rotation').cue.startsWith('가볍게, 고반복'), '이전 메모 → 새 메모');
     },
   },
@@ -636,7 +636,7 @@ export const cases = [
     },
   },
   {
-    id: '32', name: '스키마 v2: 마이그레이션 여러 번 실행해도 결과 같음 · 기록 방식 필드 채움 · v3 거부',
+    id: '32', name: '스키마: 마이그레이션 여러 번 실행해도 결과 같음 · 기록 방식 필드 채움 · 더 높은 버전 거부',
     run(E, t) {
       const v1 = E.createInitialState();
       v1.schemaVersion = 1;
@@ -645,7 +645,7 @@ export const cases = [
       }
       v1.settings.plates = { ...v1.settings.plates, lb: [40, 25, 10, 5] };
       const m1 = E.migrate(v1);
-      t.eq(m1.schemaVersion, 2, 'v1 → v2');
+      t.eq(m1.schemaVersion, E.SCHEMA_VERSION, 'v1 → 최신');
       t.eq(JSON.stringify(E.migrate(m1)), JSON.stringify(m1), 'migrate(migrate(x)) = migrate(x)');
       t.eq(JSON.stringify(E.migrate(E.migrate(m1))), JSON.stringify(m1), '세 번째도 같음');
       const f = (id) => { const x = E.resolveExercise(m1.routine, id); return [x.loadMode, x.plateSides, x.perSide]; };
@@ -660,8 +660,9 @@ export const cases = [
       const fresh = E.createInitialState();
       t.eq(JSON.stringify(E.migrate(fresh)), JSON.stringify(fresh), '새 v2 데이터는 그대로');
       let err = '';
-      try { E.migrate({ ...fresh, schemaVersion: 3 }); } catch (e) { err = e.message; }
-      t.includes(err, 'v3', '더 높은 버전 백업은 거부');
+      const higher = E.SCHEMA_VERSION + 1;
+      try { E.migrate({ ...fresh, schemaVersion: higher }); } catch (e) { err = e.message; }
+      t.includes(err, `v${higher}`, '더 높은 버전 백업은 거부');
     },
   },
   {
@@ -712,6 +713,28 @@ export const cases = [
       custom.days.thu.title = 'Push';
       t.includes(E.diagnose(custom, ss, { date: '2027-01-17' }).find((f) => f.type === 'sitA').message, 'Push', '세션 이름을 바꾸면 따라감');
       t.ok(!JSON.stringify(E.DEFAULT_ROUTINE).match(/[월화수목금토일]요일/), '기본 루틴 메모에도 요일 없음');
+    },
+  },
+  {
+    id: '35', name: '전완 선택 운동: Lower A 날만 · 기존 v2 데이터에 추가 · 주간 목표 제외',
+    run(E, t) {
+      const R = E.DEFAULT_ROUTINE;
+      const fa = ['extra-reverse-curl', 'extra-finger-hammer', 'extra-reverse-wrist-curl'];
+      t.eq(E.extrasFor(R, 'tue').map((e) => e.id), ['extra-ab-crunch', 'extra-torso-rotation', ...fa], 'Lower A: 복근 2 + 전완 3 (리버스 컬 → 핑거 해머 → 리버스 리스트컬)');
+      for (const d of ['mon', 'thu', 'fri', 'sat']) t.ok(!E.extrasFor(R, d).some((e) => fa.includes(e.id)), `${d}: 전완 없음`);
+      t.eq(Object.values(E.weeklyTargets(R)).reduce((a, b) => a + b, 0), 104, '주간 목표 104 그대로');
+      const v = (id) => E.resolveExercise(R, id);
+      t.eq([v('extra-finger-hammer').loadMode, v('extra-reverse-curl').loadMode], ['dumbbell', 'stack'], '해머는 덤벨 1개, EZ바는 총 무게');
+      t.eq(E.restSecondsFor(v('extra-finger-hammer'), E.DEFAULT_SETTINGS, false), 53, '짧은 휴식 (45~60초)');
+      t.ok(!E.isPerSideReps(v('extra-reverse-wrist-curl')), '양손 동시');
+      const v2 = E.createInitialState();
+      v2.schemaVersion = 2;
+      v2.routine.exercises = v2.routine.exercises.filter((e) => !fa.includes(e.id));
+      const m = E.migrate(v2);
+      t.eq(E.extrasFor(m.routine, 'tue').map((e) => e.id).slice(2), fa, 'v2 → v3 마이그레이션으로 추가');
+      t.eq(JSON.stringify(E.migrate(m)), JSON.stringify(m), '다시 실행해도 같음');
+      const r = E.recommend(v('extra-reverse-curl'), { phase: 'overload', painLogs: [], date: '2027-01-12', sessions: [S('2027-01-05', 'overload', [En('extra-reverse-curl', 'lb', reps3(40, 15, 15, 15))], { day: 'tue' })] });
+      t.eq(r.setWeights, [45, 40, 40], '상단 15회 채우면 증량 (40 → 45는 +12.5%라 첫 세트부터)');
     },
   },
 ];
