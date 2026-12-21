@@ -497,12 +497,13 @@ function reminders() {
         : `<div class="banner info"><b>${gap}일 공백: 순서대로 ${next}부터 이어서</b><br>이번 바퀴는 증량 없이 마지막 무게 유지</div>`);
   }
   const lastTape = [...S.body.tape].sort((a, b) => (a.date < b.date ? 1 : -1))[0];
-  if (!info.pre && (!lastTape || E.dayDiff(lastTape.date, d) >= 14)) out.push(`<div class="banner info">줄자 측정 시기 (2주마다): 어깨 · 허리 · 팔 · 허벅지 · 종아리 <div class="row"><button class="sm" data-a="tab" data-tab="body">측정 입력</button></div></div>`);
+  const measureOn = !S.settings.measureStartDate || d >= S.settings.measureStartDate;
+  if (!info.pre && measureOn && (!lastTape || E.dayDiff(lastTape.date, d) >= 14)) out.push(`<div class="banner info">줄자 측정 시기 (2주마다): 어깨 · 허리 · 팔 · 허벅지 · 종아리 <div class="row"><button class="sm" data-a="tab" data-tab="body">측정 입력</button></div></div>`);
   const lastPhoto = [...S.body.photos].sort().reverse()[0];
   if (!info.pre && (!lastPhoto || E.dayDiff(lastPhoto, d) >= 21)) out.push(`<div class="banner info">사진 촬영 시기 (2~4주마다, 같은 조명 정면·측면·후면) <div class="row"><button class="sm" data-a="photoDone">오늘 찍음</button></div></div>`);
   if (!info.pre && info.week === 8 && !info.done.length) out.push(`<div class="banner info">7주차 바퀴 끝: 블록 말 줄자·사진 측정</div>`);
-  if (!info.pre && info.week === 1 && info.block > 1 && !info.done.length && !info.restart) out.push(`<div class="banner info">8주차 바퀴 끝: 인바디 (아침 공복, 배변 후, 운동 전, 같은 시간대)</div>`);
-  if (!S.body.weights.some((w) => w.date === d)) out.push(`<div class="banner info row between"><span>오늘 아침 공복 체중</span><span class="row"><input id="quickWeight" type="number" inputmode="decimal" step="0.1" placeholder="kg" style="width:90px"><button class="sm" data-a="quickWeight">저장</button></span></div>`);
+  if (!info.pre && measureOn && info.week === 1 && info.block > 1 && !info.done.length && !info.restart) out.push(`<div class="banner info">8주차 바퀴 끝: 인바디 (아침 공복, 배변 후, 운동 전, 같은 시간대)</div>`);
+  if (!S.body.weights.some((w) => w.date === d)) out.push(`<div class="banner info row between"><span>오늘 아침 공복 체중<br><span class="muted small">일어나서 화장실 다녀온 뒤 · 먹고 마시기 전 · 같은 옷</span></span><span class="row"><input id="quickWeight" type="number" inputmode="decimal" step="0.1" placeholder="kg" style="width:90px"><button class="sm" data-a="quickWeight">저장</button></span></div>`);
   return out.join('');
 }
 
@@ -810,6 +811,7 @@ function renderBody() {
   const last7 = Array.from({ length: 7 }, (_, i) => E.addDays(d, i - 6));
   let html = `<h1>몸</h1>
   <div class="card"><h2>체중 (아침 공복)</h2>
+    <div class="muted small" style="margin-bottom:6px">일어나서 화장실 다녀온 뒤, 먹고 마시기 전에 같은 옷·같은 체중계로. 하루 값보다 7일 평균을 봐요</div>
     <div class="grid3"><input id="wDate" type="date" value="${d}"><input id="wKg" type="number" inputmode="decimal" step="0.1" placeholder="kg"><button class="primary" data-a="addWeight">저장</button></div>
     <div class="row" style="margin-top:8px"><span>7일 평균 <b>${avg ? avg.toFixed(2) : '–'}kg</b></span><span class="muted">${rate && !rate.insufficient ? `${rate.span}일 추세 월 ${rate.rate >= 0 ? '+' : ''}${rate.rate.toFixed(2)}kg (목표 +0.3~0.5)` : '추세: 14일 이상 · 10회 이상 필요'}</span></div>
     ${recent.length ? lineChart(recent.map((w) => ({ date: w.date, y: w.kg })), { dots: true, line2: avgLine }) : ''}
@@ -828,6 +830,7 @@ function renderBody() {
   const tape = [...S.body.tape].sort((a, b) => (a.date < b.date ? 1 : -1));
   html += `<div class="card"><h2>줄자 (2주마다, 같은 위치·시간)</h2>
     <div class="muted">${tape[0] ? `마지막 ${tape[0].date} · 다음 ${E.addDays(tape[0].date, 14)}` : '기록 없음'}</div>
+    <div class="row field"><label class="grow">줄자·인바디 시작일 (이 날부터 알림)</label><input type="date" data-c="measureStart" value="${S.settings.measureStartDate || ''}" style="width:auto"></div>
     <div class="grid3 field">
       <div><label>날짜</label><input id="tDate" type="date" value="${d}"></div>
       ${[['shoulder', '어깨둘레'], ['waist', '허리(배꼽)'], ['arm', '팔'], ['thigh', '허벅지'], ['calf', '종아리']].map(([k, l]) => `<div><label>${l}</label><input id="t_${k}" type="number" inputmode="decimal" step="0.1"></div>`).join('')}
@@ -1666,6 +1669,7 @@ const changes = {
     toast(changed.length ? `원판 기준에 맞춰 증량 단위 조정: ${changed.join(', ')}` : '원판 목록 저장');
     commit();
   },
+  measureStart(el) { S.settings.measureStartDate = el.value || ''; commit(); },
   cycleOverride(el) {
     const r = rotNow();
     if (el.value) S.settings.cycleOverrides[r.idx] = { mode: el.value, block: r.block, week: r.week, ...(el.value === 'deload' ? { from: today() } : {}) };

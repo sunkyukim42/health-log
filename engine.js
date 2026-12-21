@@ -423,6 +423,7 @@ export const DEFAULT_SETTINGS = {
   cycleOverrides: {},
   skippedDeloads: [],
   blockOverrides: {},
+  measureStartDate: '',
   rest: {
     compound: [120, 180], isolation: [60, 90], lateral: [90, 120], superset: [45, 60],
     uniCompound: [90, 120], uniIsolation: [45, 60], uniLateral: [60, 90],
@@ -614,8 +615,27 @@ export function convertEntry(e, to, inc) {
   };
 }
 
+// Splits logged sets by weight: lighter sets before the first top-weight set are ramp-up (warm-up),
+// lighter sets after it are back-off/drop sets. Only sets at the top weight drive progression.
+// A staged increase (two planned weights) is not split; it has its own rules.
+export function workingSets(entry) {
+  const sets = doneSets(entry);
+  const weighted = sets.filter((s) => s.weight != null);
+  if (!weighted.length || stepLoadState(entry)) return { work: sets, ramp: [], backoff: [], top: weighted[0]?.weight ?? null };
+  const top = Math.max(...weighted.map((s) => s.weight));
+  const first = sets.findIndex((s) => s.weight === top);
+  return {
+    top,
+    work: sets.filter((s) => s.weight === top),
+    ramp: sets.slice(0, first).filter((s) => s.weight != null),
+    backoff: sets.slice(first).filter((s) => s.weight != null && s.weight !== top),
+  };
+}
+
 export function summarize(h, ex) {
-  const sets = doneSets(h.entry);
+  const staged = !!stepLoadState(h.entry);
+  const ws = workingSets(h.entry);
+  const sets = staged ? doneSets(h.entry) : ws.work;
   const weights = sets.map((s) => s.weight).filter((w) => w != null);
   return {
     weight: weights.length ? weights[0] : null,
@@ -626,6 +646,9 @@ export function summarize(h, ex) {
     level: h.entry.level ?? 0,
     date: h.session.date,
     phase: h.session.phase,
+    ramp: staged ? [] : ws.ramp,
+    backoff: staged ? [] : ws.backoff,
+    workSets: sets,
   };
 }
 
@@ -714,6 +737,44 @@ function weakestPlusOne(reps, planned, cap, fill) {
   for (let i = 1; i < t.length; i++) if (t[i] < t[idx]) idx = i;
   t[idx] = Math.min(cap, t[idx] + 1);
   return { target: t, idx };
+}
+
+// Reps to failure predicted at a load from an RIR-adjusted Epley estimate: e1RM = w·(1 + (reps + RIR)/30).
+// Reps above 20 are capped in the estimate, where Epley drifts most.
+export function estimateE1rm(sets, base = 0) {
+  let best = 0;
+  for (const s of sets) {
+    if (s.weight == null) continue;
+    const v = e1rm(s.weight + base, Math.min(s.reps, 20), s.rir ?? 2);
+    if (v > best) best = v;
+  }
+  return best || null;
+}
+export const repsAt = (est, load) => (load > 0 ? 30 * (est / load - 1) : Infinity);
+
+// Picks the stack/plate step whose predicted reps at the target RIR land closest to the middle of the range.
+// Used when the last session can't be read with double progression (ramped or dropped weights, or far easier than planned).
+function calibrateLoad(ex, sets, top, planned, rirAim, maxUp) {
+  const [lo, hi] = ex.repRange;
+  const inc = ex.increment;
+  const base = ex.baseWeight || 0;
+  const est = estimateE1rm(sets, base);
+  if (!est || !inc) return null;
+  const goal = Math.round((lo + hi) / 2);
+  let best = null;
+  for (let k = -8; k <= maxUp; k++) {
+    const w = stepBy(top, inc, k);
+    if (k < 0 && w <= 0) continue;
+    const r = repsAt(est, w + base) - rirAim;
+    const miss = r < lo ? lo - r : r > hi ? r - hi : 0;
+    const score = miss * 100 + Math.abs(r - goal);
+    if (!best || score < best.score) best = { w, r, score };
+  }
+  const first = Math.max(lo, Math.min(hi, Math.round(best.r)));
+  return {
+    weight: best.w, est,
+    targetReps: Array.from({ length: planned }, (_, i) => (i === 0 ? first : Math.max(lo, first - 1))),
+  };
 }
 
 // Longest stretch without any workout since this exercise (or its substitute) was last done.
@@ -861,6 +922,20 @@ export function recommend(ex, ctx) {
     });
   }
 
+  const rirAim = Math.round((rir[0] + rir[1]) / 2);
+  if (last.ramp.length || last.backoff.length) {
+    const c = calibrateLoad(ex, last.workSets, last.weight, planned, rirAim, 1);
+    if (c) {
+      const seq = [...last.ramp, ...last.workSets.slice(0, 1)].map((s) => fmtW(s.weight)).join('→');
+      const best = last.workSets.reduce((a, s) => (e1rm(s.weight, s.reps, s.rir ?? 2) > e1rm(a.weight, a.reps, a.rir ?? 2) ? s : a));
+      const what = last.ramp.length ? `무게를 올려가며 함 (${seq}${u}), 가벼운 세트는 워밍업으로 봄` : `뒤쪽 ${last.backoff.length}세트는 무게를 낮춘 세트라 제외`;
+      return out({
+        ...c, minReps: lo, flags: ['calibrated', c.weight > last.weight ? 'increase' : c.weight < last.weight ? 'reduce' : 'hold'],
+        reason: `${what} → ${fmtW(best.weight)}${u}×${best.reps} @RIR${best.rir ?? '?'} 기준 추정 1RM ${fmtW(Math.round(c.est))}${u}${ex.baseWeight ? ' (기본 무게 포함)' : ''} → ${fmtW(c.weight)}${u}로 ${c.targetReps[0]}회 (RIR ${rirAim})`,
+      });
+    }
+  }
+
   const bigJump = last.weight > 0 && inc / last.weight > BIG_JUMP_RATIO;
   // A big jump is split across sets when there are 2+ sets, so the normal top is enough.
   // With a single set there's no split, so it still needs top+2 first.
@@ -894,6 +969,16 @@ export function recommend(ex, ctx) {
     const newTarget = bigJump ? lo : Math.max(lo, hi - 2);
     const known = last.rirs.filter((r) => r != null);
     const minR = known.length ? Math.min(...known) : '?';
+    // Every set at the top with RIR well above target: one step under-loads, so size the jump from e1RM (up to 2 steps).
+    if (!bigJump && known.length === last.reps.length && known.length && minR >= rir[1] + 2) {
+      const c = calibrateLoad(ex, last.workSets, last.weight, planned, rirAim, 2);
+      if (c && c.weight > stepBy(last.weight, inc)) {
+        return out({
+          ...c, minReps: lo, flags: [...flags, 'increase', 'calibrated'],
+          reason: `상단 ${top}회를 RIR ${minR}로 여유 있게 채움 → 추정 1RM ${fmtW(Math.round(c.est))}${u} 기준 +${fmtW(c.weight - last.weight)}${u} (${c.targetReps[0]}회 @RIR ${rirAim})`,
+        });
+      }
+    }
     const why = prevTop ? `2회 연속 상단 ${top}회` : `지난 ${last.reps.length}세트 모두 ${top}회 이상 @RIR${minR}`;
     if (staged) {
       const heavy = stepBy(last.weight, inc);
@@ -1304,6 +1389,12 @@ export function dietSuggestion(body, today) {
     return { ...base, action: 'wait', message: `${lastAdj.date} 조정 후 2주 대기 (2~4주 추세로만 판단)` };
   }
   const rateTxt = `${r.span}일 추세 월 ${r.rate >= 0 ? '+' : ''}${r.rate.toFixed(2)}kg`;
+  if (w.last == null) {
+    const note = ' (허리 기록 전이라 체중 추세로만 판단)';
+    if (r.rate < 0.15) return { ...base, action: '+150', message: `${rateTxt} → +150kcal${note}` };
+    if (r.rate > 0.5) return { ...base, action: 'hold', message: `${rateTxt}로 목표(0.3~0.5)보다 빠름 → 유지하고 2주 더 관찰. 계속 빠르면 -150kcal 고려${note}` };
+    return { ...base, action: 'hold', message: `${rateTxt}: 그대로 유지${note}` };
+  }
   if (r.rate < 0.15 && !w.up) return { ...base, action: '+150', message: `${rateTxt}, 허리 그대로 → +150kcal` };
   if (r.rate < 0.15 && w.up) return { ...base, action: 'remeasure', message: `${rateTxt}인데 허리만 늚 → 칼로리 유지, 같은 조건으로 허리 재측정 후 체중 추세 확인` };
   if (r.rate > 0.5 && w.repeat) {

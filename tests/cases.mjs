@@ -737,6 +737,55 @@ export const cases = [
       t.eq(r.setWeights, [45, 40, 40], '상단 15회 채우면 증량 (40 → 45는 +12.5%라 첫 세트부터)');
     },
   },
+  {
+    id: '36', name: '무게를 올려가며 한 날: 워밍업 세트 제외, 가장 무거운 작업 세트 기준 · 추정 1RM으로 다음 무게',
+    run(E, t) {
+      const R = E.DEFAULT_ROUTINE;
+      const rec = (id, day, sets, phase = 'adapt', date = '2026-12-24') => {
+        const ex = E.resolveExercise(R, id);
+        return E.recommend(ex, { phase, painLogs: [], date, sessions: [S('2026-12-17', 'adapt', [En(ex.id, ex.unit, sets)], { day, week: 1 })] });
+      };
+      const tbar = rec('thu-tbar', 'thu', [[90, 12, 3], [115, 12, 2], [125, 12, 1]]);
+      t.eq([tbar.weight, tbar.flags.includes('calibrated')], [125, true], 'T바 90→115→125 → 125 (90 아님)');
+      t.includes(tbar.reason, '워밍업', '이유: 가벼운 세트는 워밍업');
+      t.ok(tbar.targetReps[0] >= 8 && tbar.targetReps[0] <= 12, `목표 범위 안 (${tbar.targetReps})`);
+      const hack = rec('tue-pendulum', 'tue', [[270, 11, 2], [320, 8, 2], [320, 10, 1]], 'adapt', '2026-12-22');
+      t.eq(hack.weight, 320, '핵스쿼트 270→320→320 → 320');
+      const lat = rec('thu-one-arm-lat', 'thu', [[15, 12, 3], [20, 12, 3], [20, 13, 3]]);
+      t.eq(lat.weight, 20, '원암 랫풀 15→20→20 → 20');
+      const drop = E.recommend(E.resolveExercise(R, 'alt-cable-lateral'), { phase: 'adapt', painLogs: [], date: '2026-12-24', sessions: [S('2026-12-17', 'adapt', [En('alt-cable-lateral', 'lb', [[12.5, 13, 1], [12.5, 12, 1], [7.5, 18, 2], [7.5, 16, 1], [7.5, 14, 1]])], { day: 'thu' })] });
+      t.eq(drop.weight, 12.5, '드롭 세트(뒤쪽 7.5lb)는 제외 → 12.5');
+      t.includes(drop.reason, '낮춘 세트', '이유: 뒤쪽 세트 제외');
+      const ex = E.resolveExercise(R, 'thu-tbar');
+      const sum = E.summarize({ entry: En(ex.id, 'lb', [[90, 12, 3], [115, 12, 2], [125, 12, 1]]), session: { date: '2026-12-17', phase: 'adapt' } }, ex);
+      t.eq([sum.weight, sum.reps, sum.ramp.length], [125, [12], 2], '요약: 작업 세트만');
+      const same = rec('thu-chest-press', 'thu', [[100, 12, 2], [100, 12, 2], [100, 12, 2]]);
+      t.eq([same.weight, same.flags.includes('calibrated')], [105, false], '같은 무게면 기존 이중 진행 (+5lb)');
+    },
+  },
+  {
+    id: '37', name: '상단을 RIR 여유 크게 채우면 추정 1RM으로 두 칸까지 증량',
+    run(E, t) {
+      const ex = E.resolveExercise(E.DEFAULT_ROUTINE, 'thu-chest-press');
+      const R = (rirs) => E.recommend(ex, { phase: 'overload', painLogs: [], date: '2027-01-14', sessions: [S('2027-01-07', 'overload', [En(ex.id, 'lb', rirs.map((r) => [100, 12, r]))], { day: 'thu' })] });
+      const easy = R([5, 5, 5]);
+      t.eq([easy.weight, easy.flags.includes('calibrated')], [110, true], '12회 @RIR5 (목표 1~2) → +10lb');
+      t.ok(easy.targetReps[0] >= 8 && easy.targetReps[0] <= 12, `목표 범위 안 (${easy.targetReps})`);
+      t.eq(R([2, 2, 2]).weight, 105, 'RIR 2면 평소대로 +5lb');
+      t.eq(R([3, 3, 3]).weight, 105, 'RIR 3도 +5lb (여유 2 이상 넘을 때만)');
+    },
+  },
+  {
+    id: '38', name: '줄자 기록 전에는 체중 추세로만 판단한다고 표시',
+    run(E, t) {
+      const today = '2027-01-31';
+      const body = { weights: dailyWeights(today, 28, 75, 0.002, E), tape: [], calorieAdjustments: [] };
+      const r = E.dietSuggestion(body, today);
+      t.eq(r.action, '+150', '느린 증가 → +150');
+      t.includes(r.message, '허리 기록 전', '허리 기록 없음 안내');
+      t.eq(E.DEFAULT_SETTINGS.measureStartDate, '', '측정 시작일 기본값 없음');
+    },
+  },
 ];
 
 export function runAll(E) {
